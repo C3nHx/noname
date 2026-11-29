@@ -85,6 +85,15 @@ Web 部署入口现会探测本站诊断接口，分批上传本机记录，由�
 
 实现提交 `3d471664` 已部署到 Web 服务。线上验证了匿名写入 401、带认证异源写入 403、同源落盘确认、重传合并和服务重启后记录保留。游戏文件写接口仍返回 403，私有日志不能通过静态或文件读取接口获取。实际返回的前端代码和构建标识与部署归档一致，素材清单的 21,527 个文件和 84 个分卷未变。证据为 `.audit/server-diagnostics-online-result.json`、`.audit/server-diagnostics-server-result.json` 和 `.audit/server-diagnostics-package-result.json`。
 
+## 1.11.7-c3nhx.5 上游同步与发布
+
+2026-11-29，已完成上游 `libnoname/noname` 至 `b669f465` 的同步并升级至 `1.11.7-c3nhx.5`（实现与版本提交 `6d2e12b2`）。因上游新增移动版苏越的 11 个音画素材，素材总数由 21,527 增至 21,538，保持 17 个资源包与 84 个分卷。
+
+- **OSS 发布**：`noname/v1.11.7-c3nhx.5/` 已完成发布并逐卷匿名回读解密校验，64 卷（1,236.84 MiB）服务端复用 `.4` 目录，20 卷（413.37 MiB）新上传，收据 `.audit/oss-resource-publication-v5.json` 为 `complete`。保留 `.3` 与 `.4` 旧版本目录。
+- **阿里云 Web**：已部署 `/opt/noname-web/releases/lite-v5-6d2e12b2-20261127`（归档 SHA-256 `9c4c69b8bc89612f7ab90eb536f43f544aebcb65acd6484467c8978ba4124022`，1,967 文件逐项校验通过），保留 `lite-server-diagnostics-3d471664-20261110` 回滚。
+- **线上验收**：真实 Edge 浏览器通过认证与只读边界、大厅鉴权、8 人文字对局、全部下载/暂停、卡牌包 OSS 下载解密、进程重启复用与离线图片读取（`.audit/oss-online-web-v5-result.json`）；另核验服务端诊断边界及新增 `image/character/mb_suyue.jpg` 的线上密钥解密（`.audit/v5-online-boundaries-result.json`）。
+- **未执行范围**：尚未创建 `v1.11.7-c3nhx.5` GitHub Release 标签或构建新的 Windows/Android/iOS 原生安装包；网页完整离线冷启动遗留问题维持原记录不变。
+
 ## 网页完整离线启动的独立遗留
 
 本轮新增验证了“关闭浏览器进程后，禁用网络再打开网页”。该流程出现启动失败，已定位到 `noname/util/sandbox/sandbox.js` 的加载请求。它属于核心文件，由 `initRealms.js` 创建的独立 iframe 加载，重启后该请求未从既有核心缓存返回。失败表现为加载内容失败的 `[object Event]` 提示。
