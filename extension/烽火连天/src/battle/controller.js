@@ -1,0 +1,1222 @@
+// 战斗控制器：构建战场、座位与困难 BOSS 先手、挂载私人牌堆/道具/套装/将灵/副将、洗牌10次判负、胜负结算
+import { lib, game, ui, get, _status } from "noname";
+import { DIFFICULTIES, MAX_PUBLIC_SHUFFLES } from "../constants.js";
+import { REALM_MAP } from "../data/realms.js";
+import { SPIRIT_MAP } from "../data/spirits.js";
+import { SPIRIT_EQUIP_MAP } from "../data/spiritEquips.js";
+import { DEPUTY_MAP } from "../data/deputy.js";
+import { getSetStatus, pickOne, resolveCharacterId, rollProb, sampleUnique } from "../core/helpers.js";
+import { addLog, buildBattleReward, changeSilver, loseLife } from "../core/runState.js";
+import { recordRunEnd, recordStat } from "../core/achievements.js";
+import { buildSpiritSnapshot, getSpiritSkillText } from "../core/spiritGrowth.js";
+import { directReload, loadMeta, saveRun } from "../core/storage.js";
+import { clearPrivatePile, initPrivatePile, pullFromPrivatePile, reclaimPrivateDiscards, returnCardToPrivatePile } from "./privatePile.js";
+import { resolveBattleSkillForItem } from "./itemSkills.js";
+import { MERCHANT_RELIC_SKILLS, equipSafeCard, pickSmithEquipSpec, resolveAvailableCardName } from "./npcSkills.js";
+import { applyFenghuoBattleComfortPatches, attachHorizontalWheelSupport, isCompactPassiveSkillsEnabled, isDisableCountdownEnabled, purgeCountdownUi, refreshHandLayout, registerCompactPassiveCandidate, registerSkillSource, resetBattleSkillCompactRegistry, restoreFenghuoBattleComfortPatches, syncCompactPassiveSkills } from "./comfort.js";
+import { enterFenghuoViewportMode, leaveFenghuoViewportMode } from "../ui/components.js";
+import { mountBattleHud, showBattleEndBanner, unmountBattleHud } from "../ui/battleHud.js";
+
+/** 根据当前境域与战斗类型构建敌方角色列表 */
+export function buildEnemySpecs(run, battle) {
+	const diffCfg = DIFFICULTIES[run.difficulty] || DIFFICULTIES.easy;
+	const floorIdx = Math.min(run.floor - 1, diffCfg.enemyHpScale.length - 1);
+	const hpScale = diffCfg.enemyHpScale[floorIdx];
+	const extraDraw = diffCfg.enemyExtraDraw[floorIdx];
+	const isHighTier = run.floor >= diffCfg.highTierFloor;
+	const realm = REALM_MAP[run.currentRealmId] || REALM_MAP.huangjin;
+
+	// 1. 华容道：严格还原 4 血五虎将，配齐各自标志性神兵坐骑与【五虎】羁绊
+	if (battle.kind === "huarong") {
+		const tigers = [
+			[
+				"关羽",
+				["guanyu", "re_guanyu"],
+				[
+					["spade", 5, "qinglong"],
+					["heart", 5, "chitu"],
+				],
+			],
+			["张飞", ["zhangfei", "re_zhangfei"], [["spade", 12, "zhangba"]]],
+			["赵云", ["zhaoyun", "re_zhaoyun"], [["spade", 6, "qinggang"]]],
+			["马超", ["machao", "re_machao"], [["spade", 5, "jueying"]]],
+			["黄忠", ["re_huangzhong", "huangzhong"], [["heart", 5, "qilin"]]],
+		];
+		return tigers.map(([cn, cands, eqs], idx) => ({
+			charId: resolveCharacterId(cands, cn),
+			label: cn,
+			hp: 4,
+			maxHp: 4,
+			extraDraw: 0,
+			isBoss: idx === 0,
+			extraSkills: ["fh_egg_wuhu"],
+			startEquips: eqs.filter(s => resolveAvailableCardName(s[2])),
+			startArmor: 0,
+		}));
+	}
+
+	// 2. 招募台武力降伏（名将披甲试炼）
+	if (battle.kind === "recruit" && battle.recruitCharId) {
+		const mainHp = Math.max(4, Math.round(5 * hpScale));
+		const guardCn = pickOne(realm.allies);
+		const trialEq = pickSmithEquipSpec(Math.random() < 0.55 ? "weapon" : "armor");
+		const specs = [
+			{
+				charId: battle.recruitCharId,
+				label: lib.translate[battle.recruitCharId] || "名将",
+				hp: mainHp,
+				maxHp: mainHp,
+				extraDraw: Math.min(2, extraDraw),
+				isBoss: true,
+				extraSkills: ["fh_egg_shilian"],
+				startEquips: trialEq ? [trialEq] : [],
+				startArmor: run.floor >= 3 ? 2 : 1,
+			},
+		];
+		if (run.floor >= 2) {
+			specs.push({
+				charId: resolveCharacterId([], guardCn),
+				label: guardCn,
+				hp: Math.max(3, Math.round(3.5 * hpScale)),
+				maxHp: Math.max(3, Math.round(3.5 * hpScale)),
+				extraDraw: 0,
+				isBoss: false,
+				extraSkills: [],
+				startEquips: [],
+				startArmor: 0,
+			});
+		}
+		return specs;
+	}
+
+	// 3. 挑战（打劫）铁匠 / 卡牌商人 / 宝物商人（差异化技能、初始装备、护甲与货架实时联动）
+	if (battle.kind === "rob") {
+		const npcType = battle.npcType || "item_shop";
+		const bHp = Math.max(6, Math.round(diffCfg.bossHpBase[floorIdx] * 0.68));
+		const diffArmor = run.difficulty === "hard" ? 2 : run.difficulty === "normal" ? 1 : 0;
+		const guardHp = Math.max(4, Math.round(4 * hpScale));
+		const extraGuard = diffCfg.minionCount[floorIdx] >= 2 ? sampleUnique(realm.allies, 1) : [];
+		const cell = battle.r != null && battle.c != null ? run.map?.grid?.[battle.r]?.[battle.c] : null;
+		const safeEq = list => list.filter(s => s && resolveAvailableCardName(s[2]));
+
+		if (npcType === "blacksmith") {
+			const wep = pickSmithEquipSpec("weapon");
+			const arm = pickSmithEquipSpec("armor");
+			const hrs = run.floor >= 3 ? pickSmithEquipSpec("horse") : null;
+			const guardArm = pickOne([
+				["spade", 2, "bagua"],
+				["club", 2, "renwang"],
+			]);
+			return [
+				{
+					charId: "fh_npc_smith",
+					label: "隐世铁匠",
+					hp: bHp,
+					maxHp: bHp,
+					extraDraw: Math.min(2, extraDraw),
+					isBoss: true,
+					extraSkills: [],
+					startEquips: safeEq([wep, arm, hrs]),
+					startArmor: 2 + diffArmor,
+				},
+				{
+					charId: "fh_npc_guard",
+					label: "锻炉重卫",
+					hp: guardHp,
+					maxHp: guardHp,
+					extraDraw: 0,
+					isBoss: false,
+					extraSkills: [],
+					startEquips: safeEq([guardArm]),
+					startArmor: 1,
+				},
+				...extraGuard.map(cn => ({
+					charId: resolveCharacterId([], cn),
+					label: cn,
+					hp: Math.max(3, Math.round(3.6 * hpScale)),
+					maxHp: Math.max(3, Math.round(3.6 * hpScale)),
+					extraDraw: 0,
+					isBoss: false,
+					extraSkills: [],
+					startEquips: safeEq([["spade", 6, "qinggang"]]),
+					startArmor: 0,
+				})),
+			];
+		}
+
+		if (npcType === "card_shop") {
+			const unsold = [...(cell?.data?.high || []), ...(cell?.data?.low || [])].filter(s => s && !s.sold && s.card).map(s => [s.card.suit || "spade", s.card.number || 7, s.card.name, s.card.nature || ""]);
+			const subEq = resolveAvailableCardName("muniu") ? ["diamond", 5, "muniu"] : ["spade", 5, "jueying"];
+			return [
+				{
+					charId: "fh_npc_merchant",
+					label: "卡牌商人·黑市大商",
+					hp: bHp,
+					maxHp: bHp,
+					extraDraw: Math.min(2, extraDraw),
+					isBoss: true,
+					extraSkills: ["fh_npc_huojia", "fh_npc_huandou", "fh_npc_qihuo"],
+					startEquips: safeEq([["spade", 2, "bagua"], subEq]),
+					startArmor: 1 + (run.difficulty === "easy" ? 0 : 1),
+					shopCardStock: unsold,
+				},
+				{
+					charId: "fh_npc_guard",
+					label: "黑市镖师",
+					hp: guardHp,
+					maxHp: guardHp,
+					extraDraw: 0,
+					isBoss: false,
+					extraSkills: [],
+					startEquips: safeEq([["club", 2, "renwang"]]),
+					startArmor: 1,
+				},
+				...extraGuard.map(cn => ({
+					charId: resolveCharacterId([], cn),
+					label: cn,
+					hp: Math.max(3, Math.round(3.6 * hpScale)),
+					maxHp: Math.max(3, Math.round(3.6 * hpScale)),
+					extraDraw: 0,
+					isBoss: false,
+					extraSkills: [],
+					startEquips: [],
+					startArmor: 0,
+				})),
+			];
+		}
+
+		// item_shop：宝物商人（散财金印 + 鉴宝 + 1~2 件随机压箱底镇店秘宝）
+		const relicCount = run.difficulty === "easy" && run.floor <= 2 ? 1 : 2;
+		const relics = sampleUnique(MERCHANT_RELIC_SKILLS, relicCount);
+		const mountEq = resolveAvailableCardName("zhuahuang") ? ["heart", 13, "zhuahuang"] : ["diamond", 13, "zixin"];
+		return [
+			{
+				charId: "fh_npc_merchant",
+				label: "宝物商人·黑市大商",
+				hp: bHp,
+				maxHp: bHp,
+				extraDraw: Math.min(2, extraDraw),
+				isBoss: true,
+				extraSkills: ["fh_npc_jinjia", "fh_npc_jianbao", ...relics],
+				startEquips: safeEq([["club", 1, "baiyin"], mountEq]),
+				startArmor: 2 + diffArmor,
+			},
+			{
+				charId: "fh_npc_guard",
+				label: "秘宝护卫",
+				hp: guardHp,
+				maxHp: guardHp,
+				extraDraw: 0,
+				isBoss: false,
+				extraSkills: [],
+				startEquips: safeEq([["spade", 2, "bagua"]]),
+				startArmor: 1,
+			},
+			...extraGuard.map(cn => ({
+				charId: resolveCharacterId([], cn),
+				label: cn,
+				hp: Math.max(3, Math.round(3.6 * hpScale)),
+				maxHp: Math.max(3, Math.round(3.6 * hpScale)),
+				extraDraw: 0,
+				isBoss: false,
+				extraSkills: [],
+				startEquips: [],
+				startArmor: 0,
+			})),
+		];
+	}
+
+	const teamSkills = [];
+	if (isHighTier) teamSkills.push(...(realm.highTeamSkills || []));
+	else if (realm.midFloor && run.floor >= realm.midFloor) teamSkills.push(...(realm.midTeamSkills || []));
+	else teamSkills.push(...(realm.lowTeamSkills || []));
+
+	// 4. 首领 BOSS 战
+	if (battle.kind === "boss") {
+		const bossHp = diffCfg.bossHpBase[floorIdx];
+		let bossSkills = [...(realm.boss.skills || []), ...teamSkills];
+		if (isHighTier && realm.highBossSkills) bossSkills.push(...realm.highBossSkills);
+		if (isHighTier && realm.highBossRemoveSkills) {
+			bossSkills = bossSkills.filter(sk => !realm.highBossRemoveSkills.includes(sk));
+		}
+		const specs = [
+			{
+				charId: resolveCharacterId(realm.boss.candidates, realm.boss.name),
+				label: realm.boss.name,
+				hp: bossHp,
+				maxHp: bossHp,
+				extraDraw: Math.min(6, extraDraw + (run.difficulty === "hard" ? 2 : 1)),
+				isBoss: true,
+				extraSkills: [...new Set(bossSkills)],
+			},
+		];
+
+		const allyCount = Math.min(4, diffCfg.bossAllyCount[floorIdx]);
+		const usedNames = new Set([realm.boss.name]);
+		for (const sp of realm.specialAllies || []) {
+			if (specs.length - 1 >= allyCount) break;
+			const charId = sp.isCustom ? sp.isCustom : resolveCharacterId(sp.candidates || [], sp.name);
+			const aHp = Math.max(3, Math.round(bossHp * 0.42));
+			specs.push({
+				charId,
+				label: sp.name,
+				hp: aHp,
+				maxHp: aHp,
+				extraDraw: Math.min(3, Math.floor(extraDraw / 2)),
+				isBoss: false,
+				extraSkills: [...new Set([...(sp.skills || []), ...teamSkills])],
+			});
+			usedNames.add(sp.name);
+		}
+		const restNames = sampleUnique(
+			realm.allies.filter(n => !usedNames.has(n)),
+			Math.max(0, allyCount - (specs.length - 1))
+		);
+		for (const cn of restNames) {
+			const aHp = Math.max(3, Math.round(bossHp * 0.36));
+			specs.push({
+				charId: resolveCharacterId([], cn),
+				label: cn,
+				hp: aHp,
+				maxHp: aHp,
+				extraDraw: Math.min(2, Math.floor(extraDraw / 2)),
+				isBoss: false,
+				extraSkills: [...new Set(teamSkills)],
+			});
+		}
+		return specs;
+	}
+
+	// 5. 普通敌人 / 精英敌人（含奇遇事件专属头目机制与初始装备）
+	const isElite = battle.kind === "elite" || battle.elite;
+	const count = Math.min(4, diffCfg.minionCount[floorIdx] + (isElite ? 1 : 0));
+	const chosen = sampleUnique(realm.allies, count);
+	const evKind = battle.eventBattleKind || "";
+	const safeEq = list => list.filter(s => s && resolveAvailableCardName(s[2]));
+	return chosen.map((cn, idx) => {
+		const base = isElite ? 5.2 : 3.6;
+		const hp = Math.max(2, Math.round(base * hpScale * (idx === 0 && isElite ? 1.35 : 1)));
+		const skills = isElite ? [...new Set(teamSkills)] : [];
+		let startEquips = [];
+		let startArmor = 0;
+		let label = cn;
+		if (idx === 0 && evKind === "bandit") {
+			label = `${cn}（匪首）`;
+			skills.push("fh_egg_jielue");
+			startEquips = safeEq([
+				["spade", 1, "guding"],
+				["heart", 5, "chitu"],
+			]);
+			startArmor = 1;
+		} else if (idx === 0 && evKind === "arena") {
+			label = `${cn}（擂主）`;
+			skills.push("fh_egg_jiaoyi");
+			startEquips = safeEq([
+				["diamond", 12, "fangtian"],
+				["club", 2, "renwang"],
+			]);
+			startArmor = 2;
+		}
+		return {
+			charId: resolveCharacterId([], cn),
+			label,
+			hp,
+			maxHp: hp,
+			extraDraw: idx === 0 && (isElite || evKind) ? Math.min(3, extraDraw + (evKind === "arena" ? 1 : 0)) : 0,
+			isBoss: (isElite || Boolean(evKind)) && idx === 0,
+			extraSkills: [...new Set(skills)],
+			startEquips,
+			startArmor,
+		};
+	});
+}
+
+/** 预览某场战斗敌方简报（供战前备战面板显示），并冻结阵容确保侦察与开战一致 */
+export function previewEnemySummary(run, battle) {
+	const cell = battle.r != null && battle.c != null ? run.map?.grid?.[battle.r]?.[battle.c] : null;
+	if (!battle._frozenSpecs) {
+		if (cell?.data?.frozenSpecs?.length && battle.kind !== "rob" && battle.kind !== "recruit") {
+			battle._frozenSpecs = cell.data.frozenSpecs;
+		} else {
+			battle._frozenSpecs = buildEnemySpecs(run, battle);
+			if (cell && battle.kind !== "rob" && battle.kind !== "recruit") {
+				cell.data = cell.data || {};
+				cell.data.frozenSpecs = battle._frozenSpecs;
+				saveRun(run);
+			}
+		}
+	}
+	return battle._frozenSpecs.map(s => {
+		const charDef = lib.character?.[s.charId];
+		const innate = s.charId?.startsWith("fh_npc_") ? (Array.isArray(charDef?.skills) ? charDef.skills : Array.isArray(charDef?.[3]) ? charDef[3] : []) : [];
+		const allSkillIds = [...new Set([...innate, ...(s.extraSkills || [])])];
+		const skillDetails = allSkillIds.map(id => ({
+			id,
+			name: lib.translate?.[id] || id,
+			desc: lib.translate?.[`${id}_info`] || "",
+		}));
+		const startEquips = (s.startEquips || [])
+			.map(eq => {
+				const rn = resolveAvailableCardName(Array.isArray(eq) ? eq[2] : eq?.name);
+				return rn ? lib.translate?.[rn] || rn : null;
+			})
+			.filter(Boolean);
+		return {
+			charId: s.charId,
+			name: s.label,
+			hp: s.hp,
+			startArmor: s.startArmor || 0,
+			startEquips,
+			isBoss: s.isBoss,
+			skills: skillDetails.map(d => d.name),
+			skillDetails,
+			shopStockCount: Array.isArray(s.shopCardStock) ? s.shopCardStock.length : null,
+		};
+	});
+}
+
+/** 首战前记录全局牌堆与全局技能干净快照，便于原地无刷新重置下一场战斗 */
+function captureEngineBaseSnapshot() {
+	if (!_status.fhBaseCardList && Array.isArray(lib.card?.list)) {
+		_status.fhBaseCardList = lib.card.list.map(entry => (Array.isArray(entry) ? entry.slice() : entry));
+	}
+	if (!_status.fhBaseGlobalSkills && Array.isArray(lib.skill?.global)) {
+		_status.fhBaseGlobalSkills = lib.skill.global.slice();
+	}
+	if (_status.fhBaseBodySensorLen == null && Array.isArray(window?.decadeUI?.bodySensor?.callbacks)) {
+		_status.fhBaseBodySensorLen = window.decadeUI.bodySensor.callbacks.length;
+	}
+}
+
+/** 卸载本场洗牌监听，避免跨战重复堆积闭包 */
+function detachWashListener() {
+	if (_status.fhOnWashHandler && Array.isArray(lib.onwash)) {
+		lib.onwash.remove(_status.fhOnWashHandler);
+	}
+	_status.fhOnWashHandler = null;
+}
+
+/** 中止当前战斗中 phaseLoop 及其所有子事件，使可中断循环快速自然退出 */
+function abortActiveBattleEvents(loopEv) {
+	const targetLoop = loopEv || _status.fhLoopEvent;
+	try {
+		const seen = new Set();
+		let cur = _status.event;
+		while (cur && !seen.has(cur)) {
+			seen.add(cur);
+			if (cur === _status.fhStartEvent) break;
+			try {
+				if (typeof cur.untrigger === "function") cur.untrigger();
+			} catch {
+				// 忽略个别自定义事件 untrigger 异常
+			}
+			if (cur.result == null) cur.result = { bool: false };
+			// 直接将 _triggered 置为 4，避免战后退栈时误触发残留角色的 End / After 技能
+			cur._triggered = 4;
+			if (typeof cur.finish === "function") cur.finish();
+			else cur.finished = true;
+			if (Array.isArray(cur.next)) cur.next.length = 0;
+			if (Array.isArray(cur.after)) cur.after.length = 0;
+			if (cur.dialog && typeof cur.dialog.close === "function") {
+				try {
+					cur.dialog.close();
+				} catch {
+					// 忽略弹窗关闭异常
+				}
+			}
+			if (cur === targetLoop) break;
+			cur = typeof cur.getParent === "function" ? cur.getParent() : cur.parent;
+		}
+		if (targetLoop) {
+			targetLoop._triggered = 4;
+			if (typeof targetLoop.finish === "function") targetLoop.finish();
+			else targetLoop.finished = true;
+			if (Array.isArray(targetLoop.next)) targetLoop.next.length = 0;
+			if (Array.isArray(targetLoop.after)) targetLoop.after.length = 0;
+		}
+		const startEv = _status.fhStartEvent;
+		if (startEv?.manager && targetLoop) {
+			startEv.manager.tempEvent = startEv;
+		}
+	} catch (err) {
+		console.warn("[烽火连天] 中止战斗事件链时出现可忽略异常", err);
+	}
+}
+
+/** 安全清理原生/十周年 UI 控制按钮栏，避免残留 detached 的 ui.confirm / _status.createControl 导致 insertBefore 报错 */
+function clearControlBarSafely() {
+	if (Array.isArray(ui.controls)) {
+		for (const ctrl of ui.controls.slice()) {
+			try {
+				ctrl?.close?.();
+			} catch {
+				ctrl?.remove?.();
+			}
+		}
+		ui.controls.length = 0;
+	}
+	if (ui.confirm) {
+		try {
+			ui.confirm.close?.();
+		} catch {
+			ui.confirm.remove?.();
+		}
+		delete ui.confirm;
+	}
+	if (ui.skillControl) {
+		try {
+			ui.skillControl.close?.();
+		} catch {
+			ui.skillControl.remove?.();
+		}
+		delete ui.skillControl;
+	}
+	if (ui.gskillControl) {
+		try {
+			ui.gskillControl.close?.();
+		} catch {
+			ui.gskillControl.remove?.();
+		}
+		delete ui.gskillControl;
+	}
+	delete _status.createControl;
+	if (ui.control) {
+		ui.control.innerHTML = "";
+	}
+}
+
+/** 战后立即切回探索/地图层（0ms 无刷新隐藏原生战场、清理 HUD 与弹窗） */
+export function teardownBattleToOverlay() {
+	detachWashListener();
+	unmountBattleHud();
+	restoreFenghuoBattleComfortPatches();
+	try {
+		if (_status.auto && typeof ui?.click?.auto === "function") {
+			ui.click.auto();
+		}
+	} catch {
+		_status.auto = false;
+	}
+	try {
+		game.stopCountChoose?.();
+		game.uncheck?.();
+		ui.clear?.();
+		if (Array.isArray(ui.dialogs)) {
+			for (const dlg of ui.dialogs.slice()) {
+				dlg?.close?.();
+			}
+			ui.dialogs.length = 0;
+		}
+		delete ui.dialog;
+		clearControlBarSafely();
+	} catch {
+		// 忽略原生 UI 清理异常
+	}
+	if (ui.arena) ui.arena.style.display = "none";
+	if (ui.system) ui.system.style.display = "none";
+	const rb = document.getElementById("resource-packs-button");
+	if (rb) {
+		rb.style.top = "auto";
+		rb.style.bottom = "12px";
+	}
+	enterFenghuoViewportMode();
+}
+
+/** 等待上一场可中止 phaseLoop 干净退出；返回 true 表示可安全原地连战 */
+export async function unwindPreviousBattleLoop(timeoutMs = 600) {
+	const loopEv = _status.fhLoopEvent;
+	const donePromise = _status.fhLoopDonePromise;
+	if (!loopEv && !donePromise) return true;
+	_status.fhBattleEnded = true;
+	abortActiveBattleEvents(loopEv);
+	try {
+		// 关键：PauseManager.waitPause() 同时等待 pause/pause2/pause3/over/delay，
+		// 必须先将 _status.over 复原为 false 并 resolve 挂起的 Deferred，旧 phaseLoop 才能立即退栈
+		_status.over = false;
+		const pm = _status.pauseManager;
+		if (pm) {
+			pm.over?.resolve?.();
+			pm.pause?.resolve?.();
+			pm.pause2?.resolve?.();
+			pm.pause3?.resolve?.();
+			pm.delay?.resolve?.();
+		}
+		game.uncheck?.();
+		if (_status.paused) {
+			game.resume?.();
+		}
+		if (_status.paused2) {
+			game.resume2?.();
+		}
+		_status.paused = false;
+		_status.paused2 = false;
+		_status.paused3 = false;
+	} catch {
+		// 忽略 resume 异常
+	}
+	if (donePromise) {
+		await Promise.race([donePromise, new Promise(resolve => setTimeout(resolve, timeoutMs))]);
+	}
+	const startEv = _status.fhStartEvent;
+	if (startEv?.manager && startEv.manager.tempEvent === startEv) {
+		startEv.manager.tempEvent = undefined;
+	}
+	const clean = !!_status.fhLoopFinished;
+	if (clean) {
+		_status.fhLoopEvent = null;
+		_status.fhLoopDonePromise = null;
+		if (startEv) {
+			if (Array.isArray(startEv.next)) startEv.next.length = 0;
+			if (Array.isArray(startEv.after)) startEv.after.length = 0;
+			if (_status.event !== startEv && startEv.manager?.setStatusEvent) {
+				startEv.manager.setStatusEvent(startEv, false);
+			}
+		}
+	}
+	return clean;
+}
+
+/** 彻底清理上一场战场 DOM、角色触发器、全局技能与牌堆，供原地无刷新开启下一场战斗 */
+export function resetArenaForNextBattle() {
+	detachWashListener();
+	unmountBattleHud();
+	restoreFenghuoBattleComfortPatches();
+	clearPrivatePile();
+
+	// 1. 移除旧角色注册在 lib.hook 中的所有触发器，防止跨局技能串台
+	const oldIds = new Set();
+	for (const p of [...(game.players || []), ...(game.dead || [])]) {
+		if (p?.playerid) oldIds.add(String(p.playerid));
+		try {
+			p?.node?.handcards1?.remove?.();
+			p?.node?.handcards2?.remove?.();
+			p?.node?.equips?.remove?.();
+			p?.node?.judges?.remove?.();
+		} catch {
+			// 忽略节点移除异常
+		}
+	}
+	if (game.playerMap && typeof game.playerMap === "object") {
+		for (const key of Object.keys(game.playerMap)) oldIds.add(key);
+		game.playerMap = {};
+	}
+	if (lib.hook && typeof lib.hook === "object" && oldIds.size > 0) {
+		for (const hookKey of Object.keys(lib.hook)) {
+			const sep = hookKey.indexOf("_");
+			if (sep > 0 && oldIds.has(hookKey.slice(0, sep))) {
+				delete lib.hook[hookKey];
+			}
+		}
+	}
+
+	// 2. 还原全局技能列表，移除上一场武将通过 info.global 注入的全局技能
+	if (Array.isArray(_status.fhBaseGlobalSkills) && Array.isArray(lib.skill?.global)) {
+		const baseSet = new Set(_status.fhBaseGlobalSkills);
+		for (const sk of lib.skill.global.slice()) {
+			if (!baseSet.has(sk)) {
+				lib.skill.global.remove(sk);
+			}
+		}
+	}
+	if (_status.globalSkill && typeof _status.globalSkill === "object") {
+		_status.globalSkill = {};
+	}
+
+	// 3. 清理原生与十周年 UI 战场容器（兼容 ui.playerids 为空的情况）
+	try {
+		game.stopCountChoose?.();
+		game.uncheck?.();
+		ui.clear?.();
+		if (Array.isArray(ui.dialogs)) {
+			for (const dlg of ui.dialogs.slice()) dlg?.close?.();
+			ui.dialogs.length = 0;
+		}
+		delete ui.dialog;
+		clearControlBarSafely();
+		if (ui.arenalog) ui.arenalog.innerHTML = "";
+		if (ui.sidebar) ui.sidebar.innerHTML = "";
+		if (ui.sidebar3) ui.sidebar3.innerHTML = "";
+		if (ui.cardPile) ui.cardPile.innerHTML = "";
+		if (ui.discardPile) ui.discardPile.innerHTML = "";
+		if (ui.special) ui.special.innerHTML = "";
+		if (ui.ordering) ui.ordering.innerHTML = "";
+		if (ui.cardPileNumber) ui.cardPileNumber.innerHTML = "";
+		if (ui.roundNumber) ui.roundNumber.innerHTML = "";
+		if (ui.historybar) ui.historybar.innerHTML = "";
+		if (ui.equipSolts && typeof ui.equipSolts.remove === "function") {
+			ui.equipSolts.remove();
+			ui.equipSolts = null;
+		}
+		if (ui.playerids && typeof ui.playerids.remove === "function") {
+			ui.playerids.remove();
+		}
+		if (ui.arena) {
+			const keep = new Set([ui.canvas, ui.control, ui.arenalog, ui.roundmenu, ui.timer, ui.autonode, ui.historybar, ui.cardPileNumber, ui.roundNumber].filter(Boolean));
+			for (const child of Array.from(ui.arena.childNodes)) {
+				if (keep.has(child)) continue;
+				// 保留十周年 UI 常驻非对局层，清除角色、手牌区、装备槽、弹窗与卡牌
+				if (child.nodeType === 1) {
+					const elChild = child;
+					if (elChild.id === "me" || elChild.id === "mebg" || elChild.classList.contains("player") || elChild.classList.contains("hand-wrap") || elChild.classList.contains("equips-wrap") || elChild.classList.contains("card") || elChild.classList.contains("dialog") || elChild.classList.contains("thrown")) {
+						elChild.remove();
+						continue;
+					}
+					// 若为原生非系统节点（无 id 或属于上局临时节点），按 game.clearArena 约定移除
+					if (!elChild.id || elChild.id === "playerids" || elChild.id === "handcards2") {
+						elChild.remove();
+					}
+				}
+			}
+			ui.arena.classList.remove("choose-character", "single-handcard", "thrownhighlight", "nome", "decadeUI-pause");
+		}
+		// 防止十周年 UI 每次 ui.create.me 重复追加 resize 监听器
+		if (typeof _status.fhBaseBodySensorLen === "number" && Array.isArray(window?.decadeUI?.bodySensor?.callbacks) && window.decadeUI.bodySensor.callbacks.length > _status.fhBaseBodySensorLen) {
+			window.decadeUI.bodySensor.callbacks.length = _status.fhBaseBodySensorLen;
+		}
+	} catch (err) {
+		throw new Error(`战场 UI 重置失败: ${err?.message || err}`);
+	}
+
+	// 4. 重置角色数组、历史记录、轮次与公共牌堆快照
+	game.players.length = 0;
+	game.dead.length = 0;
+	game.me = null;
+	game.zhu = null;
+	if (game.videoId) game.videoId = null;
+	game.roundNumber = 0;
+	game.phaseNumber = 0;
+	game.shuffleNumber = 0;
+	if (Array.isArray(lib.inpile)) lib.inpile.length = 0;
+	if (Array.isArray(_status.fhBaseCardList) && lib.card) {
+		lib.card.list = _status.fhBaseCardList.map(entry => (Array.isArray(entry) ? entry.slice() : entry));
+	}
+	_status.globalHistory = [{ cardMove: [], custom: [], useCard: [], changeHp: [], everything: [] }];
+	_status.roundStart = null;
+	_status.lastPhasedPlayer = null;
+	_status.seatNumSettled = false;
+	_status.roundSkipped = false;
+	_status.characterlist = [];
+	_status.auto = false;
+	_status.over = false;
+	_status.paused = false;
+	_status.paused2 = false;
+	_status.gameStarted = false;
+	_status.gameDrawed = false;
+	_status.videoInited = false;
+	_status.waitingForCards = null;
+	_status.fhHasMafeisan = false;
+	_status.currentPhase = null;
+	_status.clicked = false;
+	_status.imchoosing = false;
+	_status.fhCardMapReset = true;
+}
+
+/** 创建可干净中止的 phaseLoop（事件名保持 "phaseLoop" 以完全兼容所有官方技能） */
+function createInterruptiblePhaseLoop(firstPlayer) {
+	const next = game.createEvent("phaseLoop");
+	next.player = firstPlayer;
+	next.setContent(async function fhPhaseLoopContent(event) {
+		let num = 1;
+		let current = event.player;
+		while (current && current.getSeatNum() === 0) {
+			current.setSeatNum(num);
+			current = current.next;
+			num++;
+		}
+		while (!_status.fhBattleEnded && !_status.over) {
+			if (!event.player || !game.players.length) break;
+			if (game.players.includes(event.player)) {
+				lib.onphase.forEach(i => i());
+				const phase = event.player.phase();
+				event.next.remove(phase);
+				let isRoundEnd = false;
+				if (lib.onround.every(i => i(phase, event.player))) {
+					isRoundEnd = _status.roundSkipped;
+					if (_status.isRoundFilter) {
+						isRoundEnd = _status.isRoundFilter(phase, event.player);
+					} else if (_status.seatNumSettled) {
+						const seatNum = event.player.getSeatNum();
+						if (seatNum != 0) {
+							if (get.itemtype(_status.lastPhasedPlayer) != "player" || seatNum < _status.lastPhasedPlayer.getSeatNum()) {
+								isRoundEnd = true;
+							}
+						}
+					} else if (event.player == _status.roundStart) {
+						isRoundEnd = true;
+					}
+					if (isRoundEnd && _status.globalHistory.some(i => i.isRound)) {
+						game.log();
+						await event.trigger("roundEnd");
+					}
+				}
+				if (_status.fhBattleEnded || _status.over) break;
+				event.next.push(phase);
+				await phase;
+			}
+			if (_status.fhBattleEnded || _status.over) break;
+			await event.trigger("phaseOver");
+			if (_status.fhBattleEnded || _status.over) break;
+			const players = game.players
+				.slice(0)
+				.concat(game.dead)
+				.sort((a, b) => parseInt(a.dataset.position) - parseInt(b.dataset.position));
+			if (!players.length) break;
+			const position = parseInt(event.player.dataset.position);
+			let nextPlayer = players[0];
+			for (const candidate of players) {
+				if (parseInt(candidate.dataset.position) > position) {
+					nextPlayer = candidate;
+					break;
+				}
+			}
+			event.player = nextPlayer;
+		}
+	});
+	return next;
+}
+
+/** 启动实际无名杀牌局（在 mode.start 的 while 循环中调用，返回战后玩家点击返回地图时的 Promise） */
+export async function launchBattle(run, battle, startEvent = null) {
+	captureEngineBaseSnapshot();
+	_status.fhStartEvent = startEvent || _status.fhStartEvent || _status.event;
+	_status.fhRun = run;
+	_status.fhBattle = battle;
+	_status.fhBattleEnded = false;
+	_status.fhRobGoldDropped = 0;
+	_status.fhWuhuDrawRound = 0;
+	_status.fhBattleCount = (_status.fhBattleCount || 0) + 1;
+	_status.over = false;
+
+	let resolveBattleExit = null;
+	const battleExitPromise = new Promise(resolve => {
+		resolveBattleExit = resolve;
+	});
+	_status.fhResolveBattleExit = resolveBattleExit;
+
+	const diffCfg = DIFFICULTIES[run.difficulty] || DIFFICULTIES.easy;
+	const spirit = SPIRIT_MAP[run.spiritId] || SPIRIT_MAP.none;
+	const enemySpecs = battle._frozenSpecs || buildEnemySpecs(run, battle);
+
+	// 决定是否携带副将（严格还原：独立友方单位，固定 AI 托管）
+	const deputyInst = run.selectedDeputyUid ? run.deputies.find(d => d.uid === run.selectedDeputyUid && d.usesLeft > 0) : null;
+	const hasDeputy = !!deputyInst;
+	const totalSeats = 1 + (hasDeputy ? 1 : 0) + enemySpecs.length;
+
+	// 初始化牌局座位（确保恢复原版视口、原生战场与顶栏显示）
+	leaveFenghuoViewportMode();
+	// 启用内存态牌局舒适度补丁（禁倒计时、提升手牌最小露边、包装技能栏拥挤自适应，绝不写入持久化 config）
+	applyFenghuoBattleComfortPatches();
+	if (ui.arena) ui.arena.style.display = "";
+	if (ui.system) ui.system.style.display = "";
+	game.prepareArena(totalSeats);
+	attachHorizontalWheelSupport();
+	// 必须先为每名角色分配唯一 playerid 并注册到 game.playerMap：
+	// 否则 player.addSkillTrigger 中 `if (info.trigger && this.playerid)` 会跳过全部触发技，
+	// addToExpansion/give 查 game.playerMap[id] 会报 lose undefined，otherPile[me.playerid] 也会键冲突。
+	for (const current of game.players) {
+		current.getId();
+	}
+	game.roundNumber = 0;
+	game.phaseNumber = 0;
+	game.shuffleNumber = 0;
+	_status.gameStarted = false;
+	_status.gameDrawed = false;
+
+	// 分配主将（game.me = 0 号位）
+	const me = game.players[0];
+	game.me = me;
+	game.zhu = me;
+	me.identity = "zhu";
+	me.side = true;
+	me.identityShown = true;
+	me.ai.shown = 1;
+	me.init(run.selectedGeneral);
+	// 读取本局锁定的将灵养成快照（兼容旧存档即时生成）
+	const spSnap = run.spiritSnapshot?.spiritId === spirit.id ? run.spiritSnapshot : buildSpiritSnapshot(loadMeta(), spirit.id);
+	run.spiritSnapshot = spSnap;
+	me._fhSpiritSnap = spSnap;
+
+	// 体力上限加成：将灵基础 + SSA 满阶(+1) + 五维体魄加点 + 装备词条 max_hp
+	const ssaHp = spSnap.enabled && spirit.id !== "none" && spSnap.stage >= 3 ? 1 : 0;
+	const attrHp = spSnap.enabled ? spSnap.attrPoints?.hp || 0 : 0;
+	const affixHp = spSnap.enabled ? spSnap.affixTotals?.max_hp || 0 : 0;
+	const totalBonusHp = (spirit.bonusHp || 0) + ssaHp + attrHp + affixHp;
+	if (totalBonusHp > 0) {
+		me.maxHp += totalBonusHp;
+		me.hp += totalBonusHp;
+		me.update();
+	}
+	// 开局护甲：五维护甲加点 + 装备词条 start_armor
+	const totalStartArmor = spSnap.enabled ? (spSnap.attrPoints?.armor || 0) + (spSnap.affixTotals?.start_armor || 0) : 0;
+	if (totalStartArmor > 0 && typeof me.changeHujia === "function") {
+		await me.changeHujia(totalStartArmor);
+	}
+	me.setIdentity("主");
+	me.node.identity.dataset.color = "zhu";
+	// 强制保留主将自带技能与将灵招牌技在技能栏可见，其余纯被动烽火系统/宝物/套装/装备/丹药技登记为可收纳候选
+	const baseGeneralSkills = [...(Array.isArray(me.skills) ? me.skills : [])];
+	const keepVisibleSkills = [...baseGeneralSkills];
+	if (spirit.id !== "none") {
+		if (spirit.skillId) keepVisibleSkills.push(spirit.skillId);
+		if (spirit.skill1bId) keepVisibleSkills.push(spirit.skill1bId);
+		if (spirit.skill2Id && spSnap.stage >= 1) keepVisibleSkills.push(spirit.skill2Id);
+	}
+	const effActive = run.activeItem === "jiuweihu" ? run.jiuweihuActiveId : run.activeItem;
+	const effActiveSkill = effActive ? resolveBattleSkillForItem(effActive) : null;
+	if (effActiveSkill) keepVisibleSkills.push(effActiveSkill);
+	resetBattleSkillCompactRegistry(keepVisibleSkills, baseGeneralSkills);
+
+	const addCompactableSkill = (skillId, sourceLabel) => {
+		if (!skillId || !lib.skill[skillId]) return;
+		registerCompactPassiveCandidate(skillId, sourceLabel);
+		me.addSkill(skillId);
+	};
+
+	addCompactableSkill("fh_private_pile", "系统");
+	addCompactableSkill("fh_bingjin", "系统");
+
+	// 构建玩家私人牌堆
+	initPrivatePile(me, run.deck);
+
+	// 挂载将灵初始技、张琪瑛双初始技「点化」、已解锁二技能，并动态更新当前概率说明
+	if (spirit.id !== "none") {
+		if (spirit.skillId && lib.skill[spirit.skillId]) {
+			lib.translate[`${spirit.skillId}_info`] = `【${spirit.name} Lv.${spSnap.level} · ${spSnap.badge} · 当前概率 ${spSnap.probs.sk1}%】${getSpiritSkillText(spirit, "sk1", spSnap)}`;
+			registerSkillSource(spirit.skillId, "将灵");
+			me.addSkill(spirit.skillId);
+		}
+		if (spirit.skill1bId && lib.skill[spirit.skill1bId]) {
+			lib.translate[`${spirit.skill1bId}_info`] = `【${spirit.name} 双初始技 · 当前概率 ${spSnap.probs.sk1b}%】${getSpiritSkillText(spirit, "sk1b", spSnap)}`;
+			registerSkillSource(spirit.skill1bId, "将灵");
+			me.addSkill(spirit.skill1bId);
+		}
+		if (spirit.skill2Id && spSnap.stage >= 1 && lib.skill[spirit.skill2Id]) {
+			lib.translate[`${spirit.skill2Id}_info`] = `【${spirit.name} 二技能 · 当前概率 ${spSnap.probs.sk2}%】${getSpiritSkillText(spirit, "sk2", spSnap)}`;
+			registerSkillSource(spirit.skill2Id, "将灵");
+			me.addSkill(spirit.skill2Id);
+		}
+		if (spSnap.enabled) {
+			const hasAttr = Object.values(spSnap.attrPoints || {}).some(v => v > 0);
+			if (hasAttr && lib.skill.fh_growth_attrs) addCompactableSkill("fh_growth_attrs", "属性");
+			for (const eq of spSnap.equips || []) {
+				if (eq.skillId && lib.skill[eq.skillId]) addCompactableSkill(eq.skillId, "装备");
+			}
+			if (Object.keys(spSnap.affixTotals || {}).length > 0 && lib.skill.fh_equip_affixes) {
+				addCompactableSkill("fh_equip_affixes", "装备");
+			}
+		}
+	}
+
+	// 挂载主动道具技能（兼容【九尾狐】随机幻化）
+	if (effActiveSkill && lib.skill[effActiveSkill]) {
+		registerSkillSource(effActiveSkill, "主动宝物");
+		me.addSkill(effActiveSkill);
+	}
+
+	// 挂载全部被动道具技能（含 enable/viewAs 的交互技会自动保留在技能栏，纯被动技可收纳）
+	for (const pid of run.passives) {
+		const sk = resolveBattleSkillForItem(pid);
+		if (sk && lib.skill[sk]) addCompactableSkill(sk, "宝物");
+	}
+
+	// 挂载全部已激活套装技能
+	for (const st of getSetStatus(run)) {
+		for (const tier of st.activeTiers) {
+			if (tier.skillId && lib.skill[tier.skillId]) {
+				addCompactableSkill(tier.skillId, "套装");
+			}
+		}
+	}
+
+	// 挂载战前消耗丹药 Buff（并记录待消耗；实际消耗在开战后移除，防止玩家强退白嫖/误丢）
+	const activeBuffs = (run.nextBattleBuffs || []).slice();
+	_status.fhHasMafeisan = activeBuffs.includes("mafeisan");
+	for (const bid of activeBuffs) {
+		const sk = resolveBattleSkillForItem(bid);
+		if (sk && lib.skill[sk]) addCompactableSkill(sk, "丹药");
+	}
+	run.nextBattleBuffs = [];
+
+	// 同步被动技能收纳状态（纯修改 nopop，绝不影响触发技、mod 或 init 生效）
+	syncCompactPassiveSkills(isCompactPassiveSkillsEnabled(), me);
+
+	// 分配副将（紧随主将或对侧，固定 AI 托管，不赋予 game.me 控制权）
+	let seatIdx = 1;
+	if (hasDeputy) {
+		const depPlayer = game.players[seatIdx++];
+		const depDef = DEPUTY_MAP[deputyInst.id];
+		depPlayer.identity = "zhong";
+		depPlayer.side = true;
+		depPlayer.identityShown = true;
+		depPlayer.ai.shown = 1;
+		depPlayer.init(depDef.id);
+		depPlayer.setIdentity("副");
+		depPlayer.node.identity.dataset.color = "zhong";
+		depPlayer.addSkill("fh_bingjin");
+		// 消耗 1 次出战次数
+		deputyInst.usesLeft--;
+		if (deputyInst.usesLeft <= 0) {
+			run.deputies = run.deputies.filter(d => d.uid !== deputyInst.uid);
+			if (run.selectedDeputyUid === deputyInst.uid) {
+				run.selectedDeputyUid = run.deputies[0]?.uid || null;
+			}
+		}
+		recordStat("deputyUsed", 1, true, run.difficulty);
+	}
+
+	// 分配敌方角色
+	let bossPlayer = null;
+	for (const spec of enemySpecs) {
+		const ep = game.players[seatIdx++];
+		ep.identity = "fan";
+		ep.side = false;
+		ep.identityShown = true;
+		ep.ai.shown = 1;
+		ep._fhIsBoss = !!spec.isBoss;
+		ep.init(spec.charId);
+		ep.maxHp = spec.maxHp;
+		ep.hp = spec.hp;
+		ep.update();
+		if (spec.startArmor > 0 && typeof ep.changeHujia === "function") {
+			await ep.changeHujia(spec.startArmor);
+		}
+		if (Array.isArray(spec.shopCardStock)) {
+			ep._fhShopCardStock = spec.shopCardStock.map(item => (Array.isArray(item) ? item.slice() : item));
+		}
+		ep._fhStartEquips = Array.isArray(spec.startEquips) ? spec.startEquips.slice() : [];
+		ep.setIdentity(spec.isBoss ? "首" : "敌");
+		ep.node.identity.dataset.color = "fan";
+		for (const sk of spec.extraSkills) {
+			if (lib.skill[sk]) ep.addSkill(sk);
+		}
+		ep.addSkill("fh_bingjin");
+		ep._fhExtraDraw = spec.extraDraw || 0;
+		if (spec.isBoss && !bossPlayer) bossPlayer = ep;
+	}
+
+	saveRun(run);
+
+	// 公共牌堆洗牌次数 > 10 次判负监听（具名保存以便战后精准移除，杜绝跨战泄漏）
+	detachWashListener();
+	const onWashHandler = () => {
+		if (typeof _status.fhUpdateHud === "function") _status.fhUpdateHud();
+		if (game.shuffleNumber > MAX_PUBLIC_SHUFFLES && !_status.fhBattleEnded) {
+			game.log(`公共牌堆洗牌超过 ${MAX_PUBLIC_SHUFFLES} 次，判定牌局失败！`);
+			finishBattle(false, `公共牌堆洗牌超过 ${MAX_PUBLIC_SHUFFLES} 次`);
+		}
+	};
+	_status.fhOnWashHandler = onWashHandler;
+	lib.onwash.add(onWashHandler);
+
+	// 挂载战斗内精简 HUD（私人牌堆实时查看、和弦提示、轮数/洗牌/撤退按钮）
+	mountBattleHud(run, battle, () => {
+		if (!_status.fhBattleEnded) {
+			finishBattle(false, "主动撤退");
+		}
+	});
+
+	// 计算主将初始手牌（基础 4 + 谋略属性每2点+1 + 宝物起手路线 + 装备词条 start_draw）
+	let extraStartDraw = 0;
+	if (spSnap.enabled && spirit.id !== "none") {
+		extraStartDraw += Math.floor((spSnap.attrPoints?.draw || 0) / 2);
+		extraStartDraw += spSnap.affixTotals?.start_draw || 0;
+		for (const eq of spSnap.equips || []) {
+			const tpl = SPIRIT_EQUIP_MAP[eq.templateId];
+			if (tpl?.params?.startDraw) extraStartDraw += tpl.params.startDraw;
+		}
+	}
+
+	// 决定先手角色：困难模式的首领战由首领率先行动，其余均由 0 号位玩家先手
+	const firstPlayer = diffCfg.bossFirst && battle.kind === "boss" && bossPlayer ? bossPlayer : me;
+
+	// 按无名杀标准模式顺序同步状态、触发 gameStart（设置 _status.gameStarted 与开局技）并初始化录像信息
+	if (typeof game.showIdentity === "function") game.showIdentity(true);
+	game.syncState();
+	const triggerHost = startEvent || _status.event;
+	if (triggerHost && typeof triggerHost.trigger === "function") {
+		await triggerHost.trigger("gameStart");
+	}
+	// 为携带初始神兵/防具/坐骑的挑战 NPC、五虎上将与奇遇头目安全穿戴装备
+	for (const p of game.players) {
+		if (!Array.isArray(p?._fhStartEquips) || !p._fhStartEquips.length) continue;
+		const equippedNames = [];
+		for (const eqSpec of p._fhStartEquips) {
+			const rn = resolveAvailableCardName(Array.isArray(eqSpec) ? eqSpec[2] : eqSpec?.name);
+			if (await equipSafeCard(p, eqSpec)) {
+				if (rn) equippedNames.push(lib.translate?.[rn] || rn);
+			}
+		}
+		if (equippedNames.length) {
+			game.log(p, `披挂初始装备：【${equippedNames.join("】【")}】`);
+		}
+	}
+	const videoPlayers = get.players(lib.sort.position);
+	const videoInfo = videoPlayers.map(current => ({
+		name: current.name1,
+		name2: current.name2,
+		identity: current.identity,
+		nickname: current.node?.nameol?.innerHTML || "",
+	}));
+	_status.videoInited = true;
+	game.addVideo("init", null, videoInfo);
+
+	// 发初始手牌（通过引擎原生 otherPile 让主将起手牌与手气卡换牌全部走私人牌堆，敌将与副将走公共牌堆）
+	await game
+		.gameDraw(firstPlayer, player => {
+			if (player === me) return 4 + extraStartDraw;
+			return 4 + (player._fhExtraDraw || 0);
+		})
+		.set("otherPile", {
+			[me.playerid]: {
+				getCards: num => pullFromPrivatePile(num),
+				discard: card => returnCardToPrivatePile(card),
+			},
+		});
+	reclaimPrivateDiscards();
+	// 发牌完成后再同步一次技能栏与手牌露边/滚轮监听，并按开关清理任何开局期间产生的倒计时条
+	syncCompactPassiveSkills(isCompactPassiveSkillsEnabled(), me);
+	refreshHandLayout();
+	if (isDisableCountdownEnabled()) purgeCountdownUi();
+
+	if (firstPlayer !== me) {
+		game.log(`【困难模式】首领`, firstPlayer, "率先行动！");
+	}
+
+	// 若在 gameStart / gameDraw 期间已分出胜负（例如极端开局扣血），直接等待玩家确认返回地图
+	if (!_status.fhBattleEnded) {
+		_status.fhLoopFinished = false;
+		const loopEv = createInterruptiblePhaseLoop(firstPlayer);
+		_status.fhLoopEvent = loopEv;
+		// 显式调用 forResult() 触发无名杀 GameEvent thenable 调度并自动从 startEvent.next 出队
+		_status.fhLoopDonePromise = loopEv
+			.forResult()
+			.catch(err => {
+				if (!_status.fhBattleEnded) console.error("[烽火连天] phaseLoop 异常", err);
+			})
+			.finally(() => {
+				_status.fhLoopFinished = true;
+			});
+	} else {
+		_status.fhLoopFinished = true;
+		_status.fhLoopEvent = null;
+		_status.fhLoopDonePromise = null;
+	}
+
+	// 等待玩家在战后横幅点击「领取战利品并返回地图」/「返回迷雾地图」/「查看本局结算」
+	const exitedRun = await battleExitPromise;
+	// 后台异步退栈旧 phaseLoop，绝不阻塞 0ms 返回地图与弹出战利品
+	_status.fhUnwindPromise = unwindPreviousBattleLoop(600);
+	return exitedRun || run;
+}
+
+/** 胜负判定与战后状态落盘 */
+export function checkFenghuoResult() {
+	if (_status.fhBattleEnded) return;
+	const meAlive = game.me && game.me.isAlive();
+	const enemyAlive = game.hasPlayer(p => p.side === false);
+	if (!meAlive) {
+		finishBattle(false, "主将阵亡");
+	} else if (!enemyAlive) {
+		finishBattle(true, "击破全部敌将");
+	}
+}
+
+export function finishBattle(victory, reason = "") {
+	if (_status.fhBattleEnded) return;
+	_status.fhBattleEnded = true;
+	const run = _status.fhRun;
+	const battle = _status.fhBattle;
+	if (!run || !battle) {
+		game.over(victory);
+		return;
+	}
+
+	const summaryLines = [];
+	if (victory) {
+		run.stats.battlesWon++;
+		recordStat("battlesWon", 1, false, run.difficulty);
+		// 标记地图节点已清理
+		if (battle.r != null && battle.c != null && run.map?.grid?.[battle.r]?.[battle.c]) {
+			const cell = run.map.grid[battle.r][battle.c];
+			if (battle.kind === "rob") {
+				cell.data = cell.data || {};
+				cell.data.robbed = true;
+				cell.cleared = true;
+			} else if (battle.kind === "recruit") {
+				cell.data = cell.data || {};
+				cell.data.done = true;
+				cell.cleared = true;
+			} else {
+				cell.cleared = true;
+			}
+			if (battle.kind === "boss") {
+				run.map.bossDefeated = true;
+				run.stats.bossesDefeated++;
+				recordStat("bossesDefeated", 1, false, run.difficulty);
+			}
+		}
+
+		battle._goldDropped = _status.fhRobGoldDropped || 0;
+		const reward = buildBattleReward(run, battle);
+		summaryLines.push(...reward.notes);
+
+		if (battle.kind === "boss" && run.floor >= run.maxFloors) {
+			run.phase = "victory";
+			run.pendingBattle = null;
+			run.pendingReward = null;
+			recordRunEnd(run, true);
+			addLog(run, `恭喜通关【${DIFFICULTIES[run.difficulty]?.name}】难度全部 ${run.maxFloors} 层！`);
+		} else {
+			run.phase = "reward";
+			run.pendingBattle = null;
+			run.pendingReward = reward;
+		}
+	} else {
+		run.losses = (run.losses || 0) + 1;
+		run.pendingBattle = null;
+		let saved = false;
+		if (_status.fhHasMafeisan) {
+			saved = true;
+			summaryLines.push("【麻沸散】生效：本次战败免除扣除将灵体力！");
+			addLog(run, "战败，但【麻沸散】免除了体力扣减");
+		} else if (run.passives.includes("zhoutai_shabu") && run.silver >= 100 && rollProb(run, 25)) {
+			saved = true;
+			changeSilver(run, -100, "【周泰的纱布】免死");
+			summaryLines.push("【周泰的纱布】触发：消耗 100 碎银，避免将灵体力损失！");
+		}
+		if (!saved) {
+			loseLife(run, 1);
+			summaryLines.push(`将灵体力 -1（剩余 ${run.hp}/${run.maxHp}）`);
+			addLog(run, `战斗失败（${reason}），剩余体力 ${run.hp}/${run.maxHp}`);
+		}
+		if (run.hp <= 0) {
+			run.phase = "defeat";
+			recordRunEnd(run, false);
+		} else {
+			run.phase = "map";
+		}
+	}
+
+	saveRun(run);
+	_status.over = true;
+	game.pause();
+
+	showBattleEndBanner({
+		victory,
+		reason,
+		isFinalVictory: run.phase === "victory",
+		isDefeat: run.phase === "defeat",
+		lines: summaryLines,
+		onContinue: () => {
+			if (typeof _status.fhResolveBattleExit === "function") {
+				const done = _status.fhResolveBattleExit;
+				_status.fhResolveBattleExit = null;
+				teardownBattleToOverlay();
+				done(run);
+			} else {
+				// 极端情况无外部循环接管时回退至跳过 splash 的干净重载
+				directReload();
+			}
+		},
+	});
+}
