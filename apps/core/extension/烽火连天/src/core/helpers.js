@@ -221,37 +221,110 @@ export function resolveSkillId(candidates = [], fallbackId = null) {
 	return fallbackId;
 }
 
-/** 获取可用玩家武将池（自动过滤官方禁将、不可选/BOSS/隐藏武将与已有同名武将） */
-export function getEligibleGeneralPool({ isInitial = false, owned = [], filter = null } = {}) {
+/** 收集当前生效的禁将集合（自动继承身份场禁将与斗转星移禁将方案） */
+export function getInheritedBanSet() {
+	const cfg = lib?.config || {};
+	const banned = new Set();
+	const addList = list => {
+		if (!Array.isArray(list)) return;
+		for (const id of list) {
+			if (typeof id === "string" && id) banned.add(id);
+		}
+	};
+
+	addList(cfg.forbidall);
+	addList(cfg.forbidai);
+	addList(cfg.forbidai_user);
+	addList(cfg.banned);
+
+	const modePlan = cfg["extension_斗转星移_modePlan"];
+	const hasCustomFenghuoPlan = modePlan && modePlan.fenghuo !== undefined && cfg[`extension_斗转星移_plan${modePlan.fenghuo}`];
+	if (hasCustomFenghuoPlan) {
+		addList(cfg[`extension_斗转星移_plan${modePlan.fenghuo}`]?.banList);
+	}
+
+	const hasOwnFenghuoBan = Array.isArray(cfg.fenghuo_banned);
+	if (hasOwnFenghuoBan) {
+		addList(cfg.fenghuo_banned);
+	}
+
+	// 开启「继承身份场禁将」（默认 true）或尚未单独配置 fenghuo_banned 时，自动继承身份场与斗转星移默认方案
+	const inheritIdentity = getExtConfig("inherit_identity_ban", true);
+	if (inheritIdentity || (!hasOwnFenghuoBan && !hasCustomFenghuoPlan)) {
+		if (Array.isArray(cfg.identity_banned) && cfg.identity_banned.length) {
+			addList(cfg.identity_banned);
+		} else if (modePlan && modePlan.identity !== undefined) {
+			addList(cfg[`extension_斗转星移_plan${modePlan.identity}`]?.banList);
+		} else {
+			addList(cfg["extension_斗转星移_plan1"]?.banList);
+		}
+	}
+	return banned;
+}
+
+/** 将继承的禁将同步到 lib.config.banned（仅内存同步，确保战斗内化身/随机变将与选将池一致） */
+export function syncFenghuoBannedConfig() {
+	const cfg = lib?.config;
+	if (!cfg) return;
+	const modePlan = cfg["extension_斗转星移_modePlan"];
+	if (modePlan && typeof modePlan === "object" && modePlan.fenghuo === undefined && modePlan.identity !== undefined) {
+		modePlan.fenghuo = modePlan.identity;
+	}
+	const inherited = Array.from(getInheritedBanSet());
+	const baseBanned = new Set(Array.isArray(cfg.banned) ? cfg.banned : []);
+	const forbidAiSet = new Set([...(Array.isArray(cfg.forbidai) ? cfg.forbidai : []), ...(Array.isArray(cfg.forbidai_user) ? cfg.forbidai_user : [])]);
+	for (const id of inherited) {
+		// 仅把禁将名单（非纯 AI 禁选）写入 lib.config.banned，避免混淆 forbidai
+		if (!forbidAiSet.has(id)) baseBanned.add(id);
+	}
+	cfg.banned = Array.from(baseBanned);
+	if (!Array.isArray(cfg.fenghuo_banned) && Array.isArray(cfg.identity_banned)) {
+		cfg.fenghuo_banned = cfg.identity_banned.slice();
+	}
+}
+
+/** 获取可用玩家武将池（自动继承身份场/斗转星移禁将，过滤不可选/BOSS/隐藏武将与已有同名武将） */
+export function getEligibleGeneralPool({ isInitial = false, owned = [], filter = null, includeBanned = false } = {}) {
 	const ownedSet = new Set(owned);
 	const ownedNames = new Set(owned.map(getCleanGeneralName));
-	const userBanned = new Set([...(lib?.config?.forbidall || []), ...(lib?.config?.fenghuo_banned || [])]);
+	const userBanned = includeBanned ? new Set() : getInheritedBanSet();
 	const res = [];
 	for (const [id, info] of Object.entries(lib?.character || {})) {
 		if (!info) continue;
 		if (id.startsWith("fh_") || id.startsWith("boss_") || id.startsWith("tafang_") || id.startsWith("stone_") || id.startsWith("chess_") || id.startsWith("hs_") || id.startsWith("key_") || id.startsWith("pal_") || id.startsWith("swd_") || id.startsWith("yxs_") || id.startsWith("gjqt_") || id.startsWith("gw_") || id.startsWith("ow_") || id.startsWith("mtg_")) {
 			continue;
 		}
-		if (info.isUnseen || info.isBoss || info.isAiForbidden || info.isMinskin) continue;
-		if (Array.isArray(info) && info[4]?.some(t => t === "unseen" || t === "forbidai" || t === "boss")) continue;
-		if (userBanned.has(id)) continue;
-		if (typeof lib?.filter?.characterDisabled === "function" && lib.filter.characterDisabled(id)) continue;
+		if (info.isUnseen || info.isBoss || info.isHiddenBoss || info.isMinskin) continue;
+		if (Array.isArray(info) && info[4]?.some(t => t === "unseen" || t === "boss")) continue;
+		if (!includeBanned) {
+			if (info.isAiForbidden) continue;
+			if (Array.isArray(info) && info[4]?.includes("forbidai")) continue;
+			if (userBanned.has(id)) continue;
+			if (typeof lib?.filter?.characterDisabled === "function" && lib.filter.characterDisabled(id)) continue;
+			if (typeof lib?.filter?.characterDisabled2 === "function" && lib.filter.characterDisabled2(id)) continue;
+		}
 		if (ownedSet.has(id)) continue;
 		const parsed = getCharInfo(id);
 		if (!parsed.skills.length) continue;
 		if (parsed.maxHp <= 0 || parsed.maxHp > 8) continue;
 		const clean = getCleanGeneralName(id);
 		if (ownedNames.has(clean)) continue;
-		if (BANNED_GENERAL_NAMES.includes(clean)) continue;
-		if (isInitial && INITIAL_EXCLUDED_GENERAL_NAMES.includes(clean)) continue;
+		if (!includeBanned && BANNED_GENERAL_NAMES.includes(clean)) continue;
+		if (!includeBanned && isInitial && INITIAL_EXCLUDED_GENERAL_NAMES.includes(clean)) continue;
 		if (filter && !filter(id, parsed)) continue;
 		res.push(id);
 	}
 	// 兜底：若玩家关闭了过多武将包导致池子空
-	if (!res.length) {
+	if (!res.length && !filter) {
 		for (const id of Object.keys(lib?.character || {})) {
-			if (!id.startsWith("fh_") && !ownedSet.has(id)) res.push(id);
+			if (!id.startsWith("fh_") && !ownedSet.has(id) && !userBanned.has(id)) res.push(id);
 			if (res.length >= 20) break;
+		}
+		if (!res.length) {
+			for (const id of Object.keys(lib?.character || {})) {
+				if (!id.startsWith("fh_") && !ownedSet.has(id)) res.push(id);
+				if (res.length >= 20) break;
+			}
 		}
 	}
 	return res;

@@ -1,7 +1,7 @@
 // 将灵家园：57 将灵培养（升级/品质进化/SA·SS·SSA 升阶/转生）、五维属性加点（含 4500 预设）与家园锻造室（3 炉/200 暴击保底/分解/洗练锁词条刷双红）
 import { GRADE_ORDER, SPIRIT_ATTR_DEFS, SPIRIT_ATTR_PRESETS, SPIRIT_GRADE_META, SPIRIT_MAP, SPIRIT_QUALITY_MAP, SPIRIT_QUALITY_TIERS, SPIRIT_STAGE_META, SPIRITS } from "../data/spirits.js";
 import { AFFIX_TIER_META, EQUIP_QUALITY_META, EQUIP_SLOT_MAP, EQUIP_SLOTS, FORGE_CRIT_THRESHOLD, FORGE_FURNACES, formatEquipAffix, SPIRIT_EQUIP_MAP } from "../data/spiritEquips.js";
-import { adjustSpiritAttr, applySpiritAttrPreset, ascendSpiritStage, canSpiritWearEquip, dismantleSpiritEquip, dismantleUnusedByQuality, ensureGrowth, equipItemOnSpirit, evolveSpiritQuality, findEquipOwner, forgeSpiritEquip, getCurrentFurnace, getLevelUpCost, getQualityLevelCap, getQualityTierIndex, getSpentAttrPoints, getSpiritSkillProb, getSpiritSkillText, getSpiritStageBadge, getSpiritState, getTotalAttrPoints, isSandboxGrowth, maxOutAllSpiritsInSandbox, maxOutSpiritInSandbox, rebirthSpirit, reforgeEquipAffixes, resetSpiritAttrs, RESOURCE_META, unequipSlotOnSpirit, upgradeSpiritLevel } from "../core/spiritGrowth.js";
+import { adjustSpiritAttr, applySpiritAttrPreset, ascendSpiritStage, canSpiritWearEquip, dismantleSpiritEquip, dismantleUnusedByQuality, ensureGrowth, equipItemOnSpirit, evolveSpiritQuality, exchangePickToken, findEquipOwner, forgeSpiritEquip, getCurrentFurnace, getLevelUpCost, getQualityLevelCap, getQualityTierIndex, getSpentAttrPoints, getSpiritSkillProb, getSpiritSkillText, getSpiritStageBadge, getSpiritState, getTotalAttrPoints, isSandboxGrowth, maxOutAllSpiritsInSandbox, maxOutSpiritInSandbox, PICK_TOKEN_LINGYUN_COST, rebirthSpirit, reforgeEquipAffixes, resetSpiritAttrs, RESOURCE_META, unequipSlotOnSpirit, upgradeSpiritLevel } from "../core/spiritGrowth.js";
 import { loadMeta, saveMeta } from "../core/storage.js";
 import { el, openModal, renderAvatar, showToast } from "./components.js";
 
@@ -638,7 +638,23 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 		const sandbox = isSandboxGrowth(meta);
 
 		// 顶部资源栏与模式开关
-		const resBar = el("div", { class: "fh-ws-resbar" }, [...RESOURCE_META.map(rm => el("span", { class: "fh-ws-res-pill", style: { color: rm.color }, text: `${rm.icon}${rm.label} ${growth.resources[rm.key] || 0}` }))]);
+		const resBar = el("div", { class: "fh-ws-resbar" }, [
+			...RESOURCE_META.map(rm => el("span", { class: "fh-ws-res-pill", style: { color: rm.color }, text: `${rm.icon}${rm.label} ${growth.resources[rm.key] || 0}` })),
+			!sandbox
+				? el("button", {
+						class: "fh-btn xs",
+						style: { marginLeft: "auto" },
+						disabled: (growth.resources.lingyun || 0) < PICK_TOKEN_LINGYUN_COST,
+						text: `🎯 兑点将令(${PICK_TOKEN_LINGYUN_COST}灵韵)`,
+						onClick: () => {
+							const r = exchangePickToken(meta);
+							showToast(r.msg);
+							notify();
+							render();
+						},
+					})
+				: null,
+		]);
 
 		const ctrlBar = el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "8px", marginBottom: "10px" } }, [
 			el("div", { class: "fh-tabs" }, [

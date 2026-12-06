@@ -14499,7 +14499,7 @@ const skills = {
 			content: "expansion",
 		},
 		onremove(player, skill) {
-			const cards = player.getStorage(skill);
+			const cards = player.getExpansions(skill);
 			if (cards.length) {
 				player.loseToDiscardpile(cards);
 			}

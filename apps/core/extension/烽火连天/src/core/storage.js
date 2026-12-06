@@ -18,6 +18,7 @@ export function createDefaultGrowth() {
 			ore: 40, // 精铁矿（武器锻造/洗练）
 			cloth: 40, // 天蚕布（防具锻造/洗练）
 			jade: 40, // 灵玉石（宝物锻造/洗练）
+			pickToken: 5, // 点将令（开局或招募台自定义点将，通关/击杀首领/成就/商店/灵韵兑换获取）
 			critValue: 0, // 分解累计暴击值（满 200 下次必出传说）
 		},
 		spirits: {}, // [spiritId]: { unlocked, level, quality, stage, rebirths, attrPoints: { hp, armor, atk, draw, slash }, equipUids: { weapon, armor, treasure } }

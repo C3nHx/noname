@@ -10,8 +10,20 @@ export function ensureGrowth(meta) {
 		meta.growth = createDefaultGrowth();
 	}
 	const def = createDefaultGrowth();
-	meta.growth.resources = { ...def.resources, ...(meta.growth.resources || {}) };
-	meta.growth.forge = { ...def.forge, ...(meta.growth.forge || {}) };
+	if (!meta.growth.resources || typeof meta.growth.resources !== "object") {
+		meta.growth.resources = { ...def.resources };
+	} else {
+		for (const [k, v] of Object.entries(def.resources)) {
+			if (meta.growth.resources[k] === undefined) meta.growth.resources[k] = v;
+		}
+	}
+	if (!meta.growth.forge || typeof meta.growth.forge !== "object") {
+		meta.growth.forge = { ...def.forge };
+	} else {
+		for (const [k, v] of Object.entries(def.forge)) {
+			if (meta.growth.forge[k] === undefined) meta.growth.forge[k] = v;
+		}
+	}
 	if (!meta.growth.spirits || typeof meta.growth.spirits !== "object") meta.growth.spirits = {};
 	if (!Array.isArray(meta.growth.equipBag)) meta.growth.equipBag = [];
 	if (meta.growth.enableGrowthInBattle === undefined) meta.growth.enableGrowthInBattle = true;
@@ -710,6 +722,7 @@ export function grantRunEndResources(meta, run, victory) {
 		ore: Math.round((8 + floor * 4 + bosses * 6 + (victory ? 16 : 0)) * mult),
 		cloth: Math.round((8 + floor * 4 + bosses * 6 + (victory ? 16 : 0)) * mult),
 		jade: Math.round((8 + floor * 4 + bosses * 6 + (victory ? 16 : 0)) * mult),
+		pickToken: bosses + (victory ? (run.difficulty === "hard" ? 3 : run.difficulty === "normal" ? 2 : 1) : 0),
 	};
 	for (const [k, v] of Object.entries(rewards)) {
 		if (v > 0) g.resources[k] = (g.resources[k] || 0) + v;
@@ -729,11 +742,61 @@ export function grantAchievementResources(meta, newlyUnlocked) {
 		g.resources.ore += isMilestone ? 12 : 5;
 		g.resources.cloth += isMilestone ? 12 : 5;
 		g.resources.jade += isMilestone ? 12 : 5;
+		if (isMilestone) g.resources.pickToken = (g.resources.pickToken || 0) + 1;
 	}
+}
+
+export const PICK_TOKEN_LINGYUN_COST = 400;
+
+/** 查询当前持有【点将令】数量 */
+export function getPickTokenCount(meta) {
+	const g = ensureGrowth(meta);
+	if (typeof g.resources.pickToken !== "number") g.resources.pickToken = 5;
+	return g.resources.pickToken;
+}
+
+/** 增加【点将令】数量并保存 */
+export function addPickToken(meta, amount = 1) {
+	const g = ensureGrowth(meta);
+	g.resources.pickToken = Math.max(0, (g.resources.pickToken ?? 5) + amount);
+	saveMeta(meta);
+	return g.resources.pickToken;
+}
+
+/** 消耗【点将令】（沙盒模式下免消耗） */
+export function consumePickToken(meta, amount = 1) {
+	const g = ensureGrowth(meta);
+	if (isSandboxGrowth(meta)) {
+		return { ok: true, free: true, left: getPickTokenCount(meta) };
+	}
+	const cur = getPickTokenCount(meta);
+	if (cur < amount) {
+		return { ok: false, msg: `【点将令】不足（需要 ${amount} 枚，当前 ${cur} 枚；可通过击杀首领、通关、宝物商人或 400 灵韵兑换获得）` };
+	}
+	g.resources.pickToken = cur - amount;
+	saveMeta(meta);
+	return { ok: true, free: false, left: g.resources.pickToken };
+}
+
+/** 使用灵韵兑换 1 枚【点将令】 */
+export function exchangePickToken(meta) {
+	const g = ensureGrowth(meta);
+	if (isSandboxGrowth(meta)) {
+		return { ok: true, msg: "沙盒模式下点将免消耗，无需兑换！" };
+	}
+	if ((g.resources.lingyun || 0) < PICK_TOKEN_LINGYUN_COST) {
+		return { ok: false, msg: `灵韵不足（需要 ${PICK_TOKEN_LINGYUN_COST} 灵韵）` };
+	}
+	const cur = getPickTokenCount(meta);
+	g.resources.lingyun -= PICK_TOKEN_LINGYUN_COST;
+	g.resources.pickToken = cur + 1;
+	saveMeta(meta);
+	return { ok: true, msg: `兑换成功！获得【点将令】×1（当前 ${g.resources.pickToken} 枚）` };
 }
 
 export const RESOURCE_META = [
 	{ key: "lingyun", label: "灵韵", icon: "✨", color: "#fde68a" },
+	{ key: "pickToken", label: "点将令", icon: "🎯", color: "#facc15" },
 	{ key: "evoStone", label: "进化灵石", icon: "💠", color: "#7dd3fc" },
 	{ key: "soulSeal", label: "觉醒魂印", icon: "🔮", color: "#d8b4fe" },
 	{ key: "rebirthPill", label: "转生丹", icon: "💊", color: "#86efac" },

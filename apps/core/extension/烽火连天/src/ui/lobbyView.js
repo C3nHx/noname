@@ -6,9 +6,9 @@ import { REALM_MAP } from "../data/realms.js";
 import { GRADE_ORDER, SPIRIT_GRADE_META, SPIRIT_QUALITY_MAP, SPIRIT_QUALITY_TIERS, SPIRITS } from "../data/spirits.js";
 import { getCharInfo, getEligibleGeneralPool, getSetStatus, sampleUnique } from "../core/helpers.js";
 import { createNewRun } from "../core/runState.js";
-import { ensureGrowth, getSpentAttrPoints, getSpiritSkillProb, getSpiritStageBadge, getSpiritState, RESOURCE_META } from "../core/spiritGrowth.js";
+import { consumePickToken, ensureGrowth, getPickTokenCount, getSpentAttrPoints, getSpiritSkillProb, getSpiritStageBadge, getSpiritState, isSandboxGrowth, RESOURCE_META } from "../core/spiritGrowth.js";
 import { clearRun, getExtConfig, loadMeta, loadRun, saveMeta } from "../core/storage.js";
-import { el, leaveFenghuoViewportMode, renderAvatar, renderGeneralChip, showToast } from "./components.js";
+import { el, leaveFenghuoViewportMode, openGeneralPickerModal, renderAvatar, renderGeneralChip, showToast } from "./components.js";
 import { openCodexModal } from "./panelViews.js";
 import { openSpiritWorkshopModal } from "./spiritWorkshopView.js";
 
@@ -22,6 +22,7 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 	let spiritSearch = "";
 	let candidateGenerals = sampleUnique(getEligibleGeneralPool({ isInitial: true }), 8);
 	let selectedGeneral = candidateGenerals[0] || "caocao";
+	let customPickedGeneral = null; // 使用【点将令】指定的武将（启程入梦时才真正扣令）
 	let selectedDeck = "balanced";
 	let rerollsLeft = 1;
 
@@ -276,34 +277,67 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 				])
 			);
 
+			const sandboxOn = isSandboxGrowth(meta);
+			const pickTokens = getPickTokenCount(meta);
+			const usingCustomPick = !!customPickedGeneral && selectedGeneral === customPickedGeneral && !candidateGenerals.includes(customPickedGeneral);
+			const displayCandidates = usingCustomPick || (customPickedGeneral && !candidateGenerals.includes(customPickedGeneral)) ? [customPickedGeneral, ...candidateGenerals] : candidateGenerals;
+
 			body.appendChild(
 				el("div", { class: "fh-section" }, [
 					el("h2", {}, [
-						el("span", { text: "② 选择初始主将（基于已启用武将池随机 8 选 1）" }),
-						el("button", {
-							class: "fh-btn sm",
-							text: `重随候选 (${rerollsLeft})`,
-							disabled: rerollsLeft <= 0,
-							onClick: () => {
-								rerollsLeft--;
-								candidateGenerals = sampleUnique(getEligibleGeneralPool({ isInitial: true }), 8);
-								selectedGeneral = candidateGenerals[0] || "caocao";
-								draw();
-							},
-						}),
+						el("span", { text: "② 选择初始主将（继承禁将 · 随机 8 选 1 或 点将令）" }),
+						el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [
+							el("button", {
+								class: `fh-btn sm ${sandboxOn || pickTokens > 0 ? "primary" : "ghost"}`,
+								text: sandboxOn ? "🎯 自由点将（沙盒）" : `🎯 点将（余 ${pickTokens} 令）`,
+								title: sandboxOn ? "沙盒模式下点将免消耗" : "消耗 1 枚【点将令】自定义指定初始主将（点击启程时扣除；击杀首领/通关/宝物商人/400灵韵兑换可获得）",
+								onClick: () => {
+									if (!sandboxOn && pickTokens <= 0) {
+										showToast("【点将令】不足！可在「将灵家园」用 400 灵韵兑换，或在局内击杀首领/宝物商人获取。", 2800);
+										return;
+									}
+									openGeneralPickerModal({
+										title: "🎯 开局点将台 · 指定初始主将",
+										subtitle: sandboxOn ? "沙盒自由养成已开启：本次点将免消耗。" : `当前持有【点将令】${pickTokens} 枚 · 选定后仅在点击「启程入梦」时扣除 1 枚，反悔可切回随机候选。`,
+										isInitial: true,
+										selectedId: customPickedGeneral || selectedGeneral,
+										confirmLabel: sandboxOn ? "免费点选" : "点选(启程扣1令)",
+										onPick: gid => {
+											customPickedGeneral = gid;
+											selectedGeneral = gid;
+											showToast(candidateGenerals.includes(gid) ? `【${getCharInfo(gid).name}】已在随机候选中，无需消耗点将令！` : sandboxOn ? `已点选【${getCharInfo(gid).name}】（沙盒免消耗）` : `已暂选【${getCharInfo(gid).name}】，启程时将消耗 1 枚【点将令】`);
+											draw();
+										},
+									});
+								},
+							}),
+							el("button", {
+								class: "fh-btn sm",
+								text: `重随候选 (${rerollsLeft})`,
+								disabled: rerollsLeft <= 0,
+								onClick: () => {
+									rerollsLeft--;
+									candidateGenerals = sampleUnique(getEligibleGeneralPool({ isInitial: true }), 8);
+									if (!customPickedGeneral) selectedGeneral = candidateGenerals[0] || "caocao";
+									draw();
+								},
+							}),
+						]),
 					]),
 					el(
 						"div",
 						{ class: "fh-card-grid" },
-						candidateGenerals.map(gid =>
-							renderGeneralChip(gid, {
+						displayCandidates.map(gid => {
+							const isCustomChip = customPickedGeneral === gid && !candidateGenerals.includes(gid);
+							return renderGeneralChip(gid, {
 								selected: selectedGeneral === gid,
+								extra: isCustomChip ? el("span", { class: "fh-tag xs", text: sandboxOn ? "🎯 沙盒点将" : "🎯 点将·启程扣1令", style: { color: "#facc15", alignSelf: "flex-start", marginTop: "4px" } }) : null,
 								onClick: () => {
 									selectedGeneral = gid;
 									draw();
 								},
-							})
-						)
+							});
+						})
 					),
 				])
 			);
@@ -332,8 +366,20 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 						el("button", {
 							class: "fh-btn primary",
 							style: { padding: "11px 40px", fontSize: "15px" },
-							text: "🔥 启程入梦，踏入第 1 层！",
+							text: usingCustomPick && !sandboxOn ? "🔥 启程入梦（消耗 1 枚点将令）" : "🔥 启程入梦，踏入第 1 层！",
 							onClick: () => {
+								if (usingCustomPick) {
+									const latestMeta = loadMeta();
+									const used = consumePickToken(latestMeta, 1);
+									if (!used.ok) {
+										showToast(used.msg, 2800);
+										draw();
+										return;
+									}
+									if (!used.free) {
+										showToast(`已消耗 1 枚【点将令】点选【${getCharInfo(selectedGeneral).name}】（余 ${used.left} 枚）`);
+									}
+								}
 								const run = createNewRun({
 									difficulty: selectedDiff,
 									spiritId: selectedSpirit,

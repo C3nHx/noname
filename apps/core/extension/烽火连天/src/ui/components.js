@@ -2,7 +2,7 @@
 import { lib, ui } from "noname";
 import { QUALITY_META } from "../constants.js";
 import { SET_MAP } from "../data/sets.js";
-import { getCardDisplayName, getCharInfo, getGeneralAvatarUrl, GROUP_COLOR, GROUP_LABEL, isRareCard, numToText, SUIT_COLOR, SUIT_SYMBOL } from "../core/helpers.js";
+import { getCardDisplayName, getCharInfo, getEligibleGeneralPool, getGeneralAvatarUrl, GROUP_COLOR, GROUP_LABEL, isRareCard, numToText, SUIT_COLOR, SUIT_SYMBOL } from "../core/helpers.js";
 
 /** 确保扩展样式表已注入并等待首次加载完成（避免首帧无样式闪烁） */
 export function ensureStyleLoaded() {
@@ -222,4 +222,156 @@ export function renderGeneralChip(charId, { selected = false, extra = null, onCl
 		},
 		[el("div", { class: "fh-row" }, [renderAvatar(charId, info.name), el("div", { style: { minWidth: "0", flex: "1" } }, [el("div", { class: "fh-row", style: { gap: "5px" } }, [el("span", { class: "fh-tag", text: GROUP_LABEL[info.group] || info.group, style: { color: grpColor } }), el("strong", { text: info.name, style: { fontSize: "14px" } })]), el("div", { class: "fh-muted", text: `体力 ${info.hp}/${info.maxHp} · ${info.sex === "female" ? "女" : "男"}` }), el("div", { style: { fontSize: "11px", color: "#e5cf9f", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, text: skillNames || "无技能" })])]), extra]
 	);
+}
+
+/** 通用自定义点将搜索弹窗（支持按武将名/技能名/ID 搜索、势力筛选、可选含已禁/仅点将武将、增量分页加载） */
+export function openGeneralPickerModal({ title = "🎯 点将台 · 自定义点将", subtitle = "", owned = [], isInitial = false, selectedId = null, confirmLabel = "确认点选", onPick }) {
+	let groupFilter = "all";
+	let query = "";
+	let includeBanned = false;
+	let pageLimit = 60;
+	let currentSelected = selectedId || null;
+
+	const wrap = el("div", { style: { display: "flex", flexDirection: "column", gap: "10px" } });
+	const listHost = el("div");
+	const countTip = el("span", { class: "fh-muted" });
+	let modalRef;
+
+	const searchInput = el("input", {
+		class: "fh-input",
+		type: "text",
+		placeholder: "输入武将名 / 技能名 / ID 搜索（如：神太史慈、苏越、破围）...",
+		style: { flex: "1", minWidth: "180px" },
+		onInput: e => {
+			query = e.target.value;
+			pageLimit = 60;
+			renderList();
+		},
+	});
+
+	const groups = [
+		["all", "全部"],
+		["wei", "魏"],
+		["shu", "蜀"],
+		["wu", "吴"],
+		["qun", "群"],
+		["jin", "晋"],
+		["shen", "神"],
+	];
+	const tabRow = el("div", { class: "fh-tabs" });
+	const tabBtns = groups.map(([key, label]) => {
+		const btn = el("button", {
+			class: `fh-tab xs${key === groupFilter ? " active" : ""}`,
+			text: label,
+			onClick: () => {
+				groupFilter = key;
+				pageLimit = 60;
+				for (const [k2, b2] of tabBtns) b2.className = `fh-tab xs${k2 === groupFilter ? " active" : ""}`;
+				renderList();
+			},
+		});
+		tabRow.appendChild(btn);
+		return [key, btn];
+	});
+
+	const banToggleBtn = el("button", {
+		class: "fh-btn xs ghost",
+		text: "☐ 含已禁/仅点将",
+		title: "默认严格继承身份场与斗转星移禁将；勾选后可搜索仅点将可用或已禁武将。",
+		onClick: () => {
+			includeBanned = !includeBanned;
+			banToggleBtn.className = `fh-btn xs ${includeBanned ? "danger" : "ghost"}`;
+			banToggleBtn.textContent = includeBanned ? "☑ 已含已禁/仅点将" : "☐ 含已禁/仅点将";
+			pageLimit = 60;
+			renderList();
+		},
+	});
+
+	const confirmBtn = el("button", {
+		class: "fh-btn primary",
+		text: confirmLabel,
+		disabled: !currentSelected,
+		onClick: () => {
+			if (!currentSelected) return;
+			const picked = currentSelected;
+			modalRef.close();
+			onPick?.(picked);
+		},
+	});
+
+	function updateConfirmBtn() {
+		confirmBtn.disabled = !currentSelected;
+		confirmBtn.textContent = currentSelected ? `${confirmLabel}【${getCharInfo(currentSelected).name}】` : confirmLabel;
+	}
+
+	function renderList() {
+		listHost.innerHTML = "";
+		const q = query.trim().toLowerCase();
+		const pool = getEligibleGeneralPool({ isInitial, owned, includeBanned });
+		const matched = [];
+		for (const id of pool) {
+			const info = getCharInfo(id);
+			if (groupFilter !== "all" && info.group !== groupFilter) continue;
+			if (q) {
+				const nameLow = (info.name || "").toLowerCase();
+				const idLow = id.toLowerCase();
+				const skMatch = info.skills.some(s => s.toLowerCase().includes(q) || (lib?.translate?.[s] || "").toLowerCase().includes(q));
+				if (!nameLow.includes(q) && !idLow.includes(q) && !skMatch) continue;
+			}
+			matched.push(id);
+		}
+		countTip.textContent = `匹配 ${matched.length} / ${pool.length} 名${includeBanned ? "（含已禁）" : "（已继承禁将）"}`;
+
+		if (!matched.length) {
+			listHost.appendChild(el("div", { class: "fh-side-card fh-muted", style: { textAlign: "center", padding: "24px" }, text: "未找到符合条件的武将，可尝试清空搜索词或勾选「含已禁/仅点将」。" }));
+			return;
+		}
+
+		const grid = el("div", { class: "fh-card-grid" });
+		const slice = matched.slice(0, pageLimit);
+		for (const gid of slice) {
+			grid.appendChild(
+				renderGeneralChip(gid, {
+					selected: currentSelected === gid,
+					onClick: () => {
+						currentSelected = gid;
+						updateConfirmBtn();
+						renderList();
+					},
+				})
+			);
+		}
+		listHost.appendChild(grid);
+
+		if (matched.length > slice.length) {
+			listHost.appendChild(
+				el("div", { style: { display: "flex", justifyContent: "center", marginTop: "12px" } }, [
+					el("button", {
+						class: "fh-btn sm",
+						text: `加载更多（剩余 ${matched.length - slice.length} 名）`,
+						onClick: () => {
+							pageLimit += 60;
+							renderList();
+						},
+					}),
+				])
+			);
+		}
+	}
+
+	wrap.appendChild(el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "8px" } }, [searchInput, banToggleBtn]));
+	wrap.appendChild(el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "6px" } }, [tabRow, countTip]));
+	wrap.appendChild(listHost);
+
+	updateConfirmBtn();
+	renderList();
+
+	modalRef = openModal({
+		title,
+		subtitle: subtitle || "支持按武将名、技能名或 ID 检索；双击下方确认按钮生效。",
+		body: wrap,
+		footer: [el("button", { class: "fh-btn ghost", text: "取消", onClick: () => modalRef.close() }), confirmBtn],
+	});
+	setTimeout(() => searchInput.focus(), 60);
+	return modalRef;
 }

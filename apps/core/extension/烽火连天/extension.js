@@ -51,6 +51,11 @@ const extensionPackage = {
 			intro: "开启后无需依次通关即可直接挑战简单/普通/困难；关闭则按原版规则依次解锁。",
 			init: true,
 		},
+		inherit_identity_ban: {
+			name: "将池继承身份场/斗转星移禁将",
+			intro: "开启后自动继承身份模式与斗转星移禁将方案（未单独为烽火连天设置禁将时同样生效）。",
+			init: true,
+		},
 		yuewu_all_diff: {
 			name: "全难度开放「乐舞套」",
 			intro: "原版规则「乐舞套」仅在困难模式出现；开启后简单与普通模式也可刷出。",

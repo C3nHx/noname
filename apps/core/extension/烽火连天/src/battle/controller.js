@@ -197,7 +197,7 @@ export function previewEnemySummary(run, battle) {
 }
 
 /** 启动实际无名杀牌局（在 mode.start 的 Async Content 中调用） */
-export async function launchBattle(run, battle) {
+export async function launchBattle(run, battle, startEvent = null) {
 	_status.fhRun = run;
 	_status.fhBattle = battle;
 	_status.fhBattleEnded = false;
@@ -216,14 +216,26 @@ export async function launchBattle(run, battle) {
 	if (ui.arena) ui.arena.style.display = "";
 	if (ui.system) ui.system.style.display = "";
 	game.prepareArena(totalSeats);
+	// 必须先为每名角色分配唯一 playerid 并注册到 game.playerMap：
+	// 否则 player.addSkillTrigger 中 `if (info.trigger && this.playerid)` 会跳过全部触发技，
+	// addToExpansion/give 查 game.playerMap[id] 会报 lose undefined，otherPile[me.playerid] 也会键冲突。
+	for (const current of game.players) {
+		current.getId();
+	}
 	game.roundNumber = 0;
+	game.phaseNumber = 0;
 	game.shuffleNumber = 0;
+	_status.gameStarted = false;
+	_status.gameDrawed = false;
 
 	// 分配主将（game.me = 0 号位）
 	const me = game.players[0];
 	game.me = me;
+	game.zhu = me;
 	me.identity = "zhu";
 	me.side = true;
+	me.identityShown = true;
+	me.ai.shown = 1;
 	me.init(run.selectedGeneral);
 	// 读取本局锁定的将灵养成快照（兼容旧存档即时生成）
 	const spSnap = run.spiritSnapshot?.spiritId === spirit.id ? run.spiritSnapshot : buildSpiritSnapshot(loadMeta(), spirit.id);
@@ -317,6 +329,8 @@ export async function launchBattle(run, battle) {
 		const depDef = DEPUTY_MAP[deputyInst.id];
 		depPlayer.identity = "zhong";
 		depPlayer.side = true;
+		depPlayer.identityShown = true;
+		depPlayer.ai.shown = 1;
 		depPlayer.init(depDef.id);
 		depPlayer.setIdentity("副");
 		depPlayer.node.identity.dataset.color = "zhong";
@@ -338,6 +352,8 @@ export async function launchBattle(run, battle) {
 		const ep = game.players[seatIdx++];
 		ep.identity = "fan";
 		ep.side = false;
+		ep.identityShown = true;
+		ep.ai.shown = 1;
 		ep._fhIsBoss = !!spec.isBoss;
 		ep.init(spec.charId);
 		ep.maxHp = spec.maxHp;
@@ -382,9 +398,29 @@ export async function launchBattle(run, battle) {
 		}
 	}
 
-	// 发初始手牌（通过引擎原生 otherPile 让主将起手牌与手气卡换牌全部走私人牌堆）
+	// 决定先手角色：困难模式的首领战由首领率先行动，其余均由 0 号位玩家先手
+	const firstPlayer = diffCfg.bossFirst && battle.kind === "boss" && bossPlayer ? bossPlayer : me;
+
+	// 按无名杀标准模式顺序同步状态、触发 gameStart（设置 _status.gameStarted 与开局技）并初始化录像信息
+	if (typeof game.showIdentity === "function") game.showIdentity(true);
+	game.syncState();
+	const triggerHost = startEvent || _status.event;
+	if (triggerHost && typeof triggerHost.trigger === "function") {
+		await triggerHost.trigger("gameStart");
+	}
+	const videoPlayers = get.players(lib.sort.position);
+	const videoInfo = videoPlayers.map(current => ({
+		name: current.name1,
+		name2: current.name2,
+		identity: current.identity,
+		nickname: current.node?.nameol?.innerHTML || "",
+	}));
+	_status.videoInited = true;
+	game.addVideo("init", null, videoInfo);
+
+	// 发初始手牌（通过引擎原生 otherPile 让主将起手牌与手气卡换牌全部走私人牌堆，敌将与副将走公共牌堆）
 	await game
-		.gameDraw(me, player => {
+		.gameDraw(firstPlayer, player => {
 			if (player === me) return 4 + extraStartDraw;
 			return 4 + (player._fhExtraDraw || 0);
 		})
@@ -396,13 +432,10 @@ export async function launchBattle(run, battle) {
 		});
 	reclaimPrivateDiscards();
 
-	// 决定先手角色：困难模式的首领战由首领率先行动，其余均由 0 号位玩家先手
-	const firstPlayer = diffCfg.bossFirst && battle.kind === "boss" && bossPlayer ? bossPlayer : me;
 	if (firstPlayer !== me) {
 		game.log(`【困难模式】首领`, firstPlayer, "率先行动！");
 	}
 
-	game.syncState();
 	game.phaseLoop(firstPlayer);
 }
 

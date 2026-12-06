@@ -5,7 +5,8 @@ import { ITEM_MAP } from "../data/items.js";
 import { getCardDisplayName, getCharInfo, getEligibleGeneralPool, isEquipCard, isRareCard, makeDeckCard, pickOne, pickWeightedItem, rollCardTuple, sampleUnique } from "./helpers.js";
 import { addCardToDeck, addDeputy, addGeneral, addLog, changeSilver, grantItem, pushPrompt, removeCardFromDeck } from "./runState.js";
 import { recordStat } from "./achievements.js";
-import { saveRun } from "./storage.js";
+import { addPickToken, consumePickToken } from "./spiritGrowth.js";
+import { loadMeta, saveRun } from "./storage.js";
 
 /** 初始化卡牌商人货架：上 3 高级 + 下 5 普通（严格还原官方公告） */
 export function ensureCardShopData(run, cell) {
@@ -281,6 +282,37 @@ export function persuadeGeneral(run, cell, condKey) {
 	cell.cleared = true;
 	saveRun(run);
 	return { ok: true, msg: `游说成功！获得：${gainedNames.map(n => `【${n}】`).join("、")}` };
+}
+
+/** 在招募台消耗 1 枚【点将令】定向招募任意未拥有武将（沙盒模式免消耗） */
+export function recruitByPickToken(run, cell, charId) {
+	const data = ensureRecruitData(run, cell);
+	if (data.done) return { ok: false, msg: "本招募台已完成招募" };
+	if (!charId) return { ok: false, msg: "请选择要招募的武将" };
+	if (run.generals.includes(charId)) return { ok: false, msg: "已拥有该武将" };
+	const meta = loadMeta();
+	const used = consumePickToken(meta, 1);
+	if (!used.ok) return used;
+	addGeneral(run, charId, { source: used.free ? "沙盒点将" : "点将令招募", fromRecruit: true });
+	data.done = true;
+	cell.cleared = true;
+	saveRun(run);
+	const name = getCharInfo(charId).name;
+	return { ok: true, msg: used.free ? `沙盒点将成功！获得【${name}】（免消耗）` : `消耗 1 枚【点将令】，成功招募【${name}】！（剩余 ${used.left} 枚）` };
+}
+
+/** 在宝物商人处限购 1 枚【点将令】 */
+export function buyShopPickToken(run, cell) {
+	const data = ensureItemShopData(run, cell);
+	if (data.pickTokenSold) return { ok: false, msg: "本层宝物商人的【点将令】已售罄" };
+	const cost = calcPrice(140, run, { isShopItem: true });
+	if (run.silver < cost) return { ok: false, msg: `碎银不足（需要 ${cost}）` };
+	changeSilver(run, -cost, "购买【点将令】");
+	const left = addPickToken(loadMeta(), 1);
+	data.pickTokenSold = true;
+	addLog(run, `在宝物商人处购得【点将令】×1（库存 ${left} 枚）`);
+	saveRun(run);
+	return { ok: true, msg: `购得【点将令】×1！（当前共 ${left} 枚）` };
 }
 
 /** 初始化宝物台（普通 / 特殊高级宝物台，3 选 1，联动【小熊猫】） */

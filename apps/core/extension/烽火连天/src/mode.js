@@ -1,6 +1,7 @@
 // 组装 game.addMode("fenghuo", ...) 所需的完整模式配置
 import { lib, game, ui, get, ai, _status } from "noname";
 import { MODE_NAME } from "./constants.js";
+import { syncFenghuoBannedConfig } from "./core/helpers.js";
 import { loadRun, saveRun } from "./core/storage.js";
 import { buildAllSkillsAndTranslate, buildCustomCharacters, registerFenghuoRuntime } from "./battle/register.js";
 import { buildEnemySpecs, checkFenghuoResult, launchBattle } from "./battle/controller.js";
@@ -57,9 +58,11 @@ export function createFenghuoModeConfig() {
 			fan2: "敌将",
 		},
 		startBefore() {
+			syncFenghuoBannedConfig();
 			registerFenghuoRuntime();
 		},
-		async start() {
+		async start(event) {
+			syncFenghuoBannedConfig();
 			registerFenghuoRuntime();
 			await ensureStyleLoaded();
 
@@ -132,7 +135,7 @@ export function createFenghuoModeConfig() {
 			});
 
 			const { run, battle } = await battlePromise;
-			await launchBattle(run, battle);
+			await launchBattle(run, battle, event);
 		},
 		game: {
 			checkResult() {
@@ -141,6 +144,7 @@ export function createFenghuoModeConfig() {
 			showIdentity() {
 				for (const p of game.players) {
 					p.identityShown = true;
+					if (p.ai) p.ai.shown = 1;
 				}
 			},
 		},

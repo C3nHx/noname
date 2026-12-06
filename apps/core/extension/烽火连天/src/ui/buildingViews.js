@@ -6,12 +6,13 @@ import { ITEM_MAP } from "../data/items.js";
 import { REALM_MAP } from "../data/realms.js";
 import { getCardDisplayName, getCharInfo, getEligibleGeneralPool, isEquipCard, isMountCard, isTrickCard, makeDeckCard, pickOne, pickWeightedItem, randInt, rollCardChoices, rollCardTuple, sampleUnique } from "../core/helpers.js";
 import { addCardToDeck, addDeputy, addGeneral, addLog, addMaxLife, changeAlignment, changeSilver, consumeOne, grantItem, grantRandomPill, healLife, loseLife, pushPrompt, removeCardFromDeck, removeGeneral, rollJiuweihu } from "../core/runState.js";
-import { blacksmithDeleteCard, buyShopCard, buyShopItem, ensureBlacksmithData, ensureCardShopData, ensureItemShopData, ensureRecruitData, ensureTreasureData, forgeCards, persuadeGeneral, pickTreasureItem, recruitBySilver } from "../core/shop.js";
+import { blacksmithDeleteCard, buyShopCard, buyShopItem, buyShopPickToken, ensureBlacksmithData, ensureCardShopData, ensureItemShopData, ensureRecruitData, ensureTreasureData, forgeCards, persuadeGeneral, pickTreasureItem, recruitByPickToken, recruitBySilver } from "../core/shop.js";
 import { revealAllFog } from "../core/mapGen.js";
 import { recordStat } from "../core/achievements.js";
-import { saveRun } from "../core/storage.js";
+import { getPickTokenCount, isSandboxGrowth } from "../core/spiritGrowth.js";
+import { loadMeta, saveRun } from "../core/storage.js";
 import { previewEnemySummary } from "../battle/controller.js";
-import { el, openModal, renderDeckCard, renderGeneralChip, renderItemCard, showToast } from "./components.js";
+import { el, openGeneralPickerModal, openModal, renderDeckCard, renderGeneralChip, renderItemCard, showToast } from "./components.js";
 
 /** 串行处理 run.pendingPrompts（主动替换 / 三选一 / 删牌 / 换宝 / 消耗品选目标等） */
 export function processPendingPrompts(run, onDone) {
@@ -713,6 +714,29 @@ export function openItemShopModal(run, cell, { onRefresh, onStartBattle, onProce
 		};
 		renderRow("高级宝物栏（3 格）", data.high);
 		renderRow("普通宝物与副将栏（5 格）", data.low);
+
+		// 限购 1 枚跨局【点将令】
+		const tokenPrice = calcPrice(140, run, { isShopItem: true });
+		const metaNow = loadMeta();
+		wrap.appendChild(el("div", { class: "fh-side-title", style: { marginTop: "8px" }, text: "秘宝专柜（每层限购 1 枚）" }));
+		wrap.appendChild(
+			el("div", { class: "fh-side-card fh-row-between", style: { flexWrap: "wrap", gap: "8px" } }, [
+				el("div", {}, [el("strong", { text: "🎯 点将令 ×1", style: { color: "#facc15" } }), el("div", { class: "fh-muted", text: `可在开局向导或招募台自定义指定任意武将（跨局保存，当前持有 ${getPickTokenCount(metaNow)} 枚）` })]),
+				el("button", {
+					class: `fh-btn sm ${data.pickTokenSold ? "ghost" : run.silver >= tokenPrice ? "primary" : "ghost"}`,
+					disabled: !!data.pickTokenSold || run.silver < tokenPrice,
+					text: data.pickTokenSold ? "已售罄" : `${tokenPrice} 碎银`,
+					onClick: () => {
+						const r = buyShopPickToken(run, cell);
+						showToast(r.msg);
+						if (r.ok) {
+							onRefresh?.();
+							render();
+						}
+					},
+				}),
+			])
+		);
 	}
 	render();
 	onRefresh?.();
@@ -808,6 +832,39 @@ export function openRecruitModal(run, cell, { onRefresh, onStartBattle, onProces
 					})
 				)
 			)
+		);
+
+		const metaNow = loadMeta();
+		const sandboxOn = isSandboxGrowth(metaNow);
+		const tokens = getPickTokenCount(metaNow);
+		wrap.appendChild(el("div", { class: "fh-side-title", style: { marginTop: "14px" }, text: `方式三：点将令定向招募（${sandboxOn ? "沙盒免消耗" : `当前持有 ${tokens} 枚`}）` }));
+		wrap.appendChild(
+			el("div", { class: "fh-side-card fh-row-between", style: { flexWrap: "wrap", gap: "8px" } }, [
+				el("div", { class: "fh-muted", text: "消耗 1 枚【点将令】从完整武将池中搜索并直接招募指定主将入队（自动跳过已有同名武将）。" }),
+				el("button", {
+					class: `fh-btn sm ${sandboxOn || tokens > 0 ? "primary" : "ghost"}`,
+					text: sandboxOn ? "🎯 自由点将招募" : `🎯 使用点将令 (${tokens})`,
+					disabled: !sandboxOn && tokens <= 0,
+					onClick: () => {
+						openGeneralPickerModal({
+							title: "🎯 招募台 · 点将令定向招募",
+							subtitle: sandboxOn ? "沙盒模式已开启：免费招募任意武将。" : `确认后将消耗 1 枚【点将令】（当前 ${tokens} 枚）并完成本层招募。`,
+							owned: run.generals,
+							isInitial: false,
+							confirmLabel: sandboxOn ? "免费招募" : "消耗1令招募",
+							onPick: gid => {
+								const res = recruitByPickToken(run, cell, gid);
+								showToast(res.msg);
+								if (res.ok) {
+									m.close();
+									onRefresh?.();
+									onProcessPrompts?.();
+								}
+							},
+						});
+					},
+				}),
+			])
 		);
 	}
 	render();

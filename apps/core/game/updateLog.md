@@ -1,3 +1,14 @@
+# C3nHx 1.11.7-c3nhx.8
+
+- 修复「烽火连天」模式战斗开局初始化缺失导致的全牌局技能触发异常：
+  - 在 `prepareArena` 后、武将 `init` 与 `addSkill` 前为所有角色调用 `current.getId()` 注册唯一 `playerid` 与 `game.playerMap`，彻底修复被动/触发技、将灵技、道具与套装技、私人牌堆 `drawBefore` 未注册生效，以及限定苏越「夯筑」等 `addToExpansion` 技能报 `Cannot read properties of undefined (reading 'lose')` 和敌将起手误抽玩家私人牌堆的问题。
+  - 补齐 `game.showIdentity(true)`、`game.syncState()`、`event.trigger("gameStart")` 与录像初始化，确保神太史慈「破围」、限定苏越「宫图」、神诸葛亮「七星」等全部开局技及原生牌堆/历史栏正常触发。
+- 修复两处上游苏越技能 `onremove` 笔误：手杀苏越「筑殿」未定义变量 `cards2` 改为 `cards`；限定苏越「夯筑」改为读取 `getExpansions(skill)`。
+- 修复「烽火连天」将池未继承禁将的问题：为默认配置补齐 `fenghuo_banned` 与斗转星移 `modePlan.fenghuo`，并在运行时自动继承身份场与斗转星移禁将方案（兼容已有旧存档，并同步至 `lib.config.banned`，新增 `inherit_identity_ban` 扩展开关）。
+- 新增自定义点将与有限【点将令】道具（保留原版 157 件道具图鉴计数）：
+  - 新/老存档默认赠送 5 枚【点将令】；局末击杀首领每名 +1 枚、简单/普通/困难通关额外 +1/+2/+3 枚、里程碑成就首次解锁 +1 枚；宝物商人每层限购 1 枚（基础 140 碎银）；将灵家园支持 400 灵韵兑换 1 枚；沙盒自由养成模式免消耗。
+  - 支持在开局向导 ②（按武将名/技能名/ID 实时搜索、势力筛选、可选「含已禁/仅点将」、启程时才扣令）与局内招募台方式三使用。
+
 # C3nHx 1.11.7-c3nhx.7
 
 - 修复「烽火连天」模式界面样式错乱与移动端适配问题，并通过轻量文字模式及完整美术（十周年 UI）双模式无头浏览器端到端验收：
