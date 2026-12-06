@@ -1,0 +1,386 @@
+// 通用工具：武将/卡牌/技能安全解析、套装与概率加成计算（大饼 / 乐舞套）
+import { lib, get } from "noname";
+import { BANNED_GENERAL_NAMES, INITIAL_EXCLUDED_GENERAL_NAMES, PUYUAN_WEAPON_NAMES, QUALITY_META, RARE_CARD_NAMES, ZHULU_CARD_NAMES } from "../constants.js";
+import { SETS } from "../data/sets.js";
+import { ITEM_MAP, ITEMS } from "../data/items.js";
+import { EXTRA_POOL, MOUNT_POOL, PUYUAN_POOL, STANDARD_POOL, ZHULU_POOL } from "../data/decks.js";
+import { getExtConfig } from "./storage.js";
+
+export function randInt(min, max) {
+	return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+export function pickOne(arr) {
+	if (!arr || !arr.length) return null;
+	return arr[Math.floor(Math.random() * arr.length)];
+}
+
+export function shuffle(arr) {
+	const copy = arr.slice();
+	for (let i = copy.length - 1; i > 0; i--) {
+		const j = Math.floor(Math.random() * (i + 1));
+		[copy[i], copy[j]] = [copy[j], copy[i]];
+	}
+	return copy;
+}
+
+export function sampleUnique(arr, count) {
+	return shuffle(arr).slice(0, Math.min(count, arr.length));
+}
+
+export function uid(prefix = "id") {
+	return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/** 花色与点数文本 */
+export const SUIT_SYMBOL = { spade: "♠", heart: "♥", club: "♣", diamond: "♦", none: "○" };
+export const SUIT_COLOR = { spade: "#cbd5e1", club: "#cbd5e1", heart: "#f87171", diamond: "#f87171", none: "#a3a3a3" };
+
+export function numToText(num) {
+	if (num === 1) return "A";
+	if (num === 11) return "J";
+	if (num === 12) return "Q";
+	if (num === 13) return "K";
+	return String(num);
+}
+
+/** 构造序列化卡牌条目 */
+export function makeDeckCard(tuple) {
+	const [suit, number, name, nature] = tuple;
+	return {
+		uid: uid("c"),
+		suit: suit || "spade",
+		number: number || 7,
+		name: name || "sha",
+		nature: nature || "",
+	};
+}
+
+/** 判断卡牌是否在当前引擎中已注册 */
+export function isCardSupported(name) {
+	return !!lib?.card?.[name];
+}
+
+/** 过滤当前引擎支持的牌池，避免某些卡牌包被关闭时报错 */
+export function filterSupportedPool(pool) {
+	const ok = pool.filter(t => isCardSupported(t[2]));
+	return ok.length ? ok : STANDARD_POOL.filter(t => isCardSupported(t[2]));
+}
+
+export function getCardDisplayName(card) {
+	const name = card.name;
+	const base = lib?.translate?.[name] || name;
+	if (name === "sha" && card.nature) {
+		const nMap = { fire: "火", thunder: "雷", ice: "冰", stab: "刺" };
+		return `${nMap[card.nature] || ""}${base}`;
+	}
+	return base;
+}
+
+export function getCardType(cardName) {
+	return lib?.card?.[cardName]?.type || "basic";
+}
+
+export function getCardSubtype(cardName) {
+	return lib?.card?.[cardName]?.subtype || "";
+}
+
+export function isWeaponCard(cardName) {
+	return getCardSubtype(cardName) === "equip1";
+}
+
+export function isMountCard(cardName) {
+	const st = getCardSubtype(cardName);
+	// BWIKI 明确提示：驽马不是常规坐骑
+	if (cardName === "numa") return false;
+	return st === "equip3" || st === "equip4" || st === "equip6";
+}
+
+export function isEquipCard(cardName) {
+	return getCardType(cardName) === "equip";
+}
+
+export function isTrickCard(cardName) {
+	const t = getCardType(cardName);
+	return t === "trick" || t === "delay";
+}
+
+export function isZhuluCard(cardName) {
+	return ZHULU_CARD_NAMES.includes(cardName);
+}
+
+export function isRareCard(cardName) {
+	return RARE_CARD_NAMES.includes(cardName);
+}
+
+export function getWeaponRange(cardName) {
+	const info = lib?.card?.[cardName];
+	const range = info?.distance?.attackFrom;
+	if (typeof range === "number") return Math.max(1, 1 - range);
+	return 2;
+}
+
+/** 抽取指定分类卡牌元组 */
+export function rollCardTuple(category = "all") {
+	if (category === "standard") return pickOne(filterSupportedPool(STANDARD_POOL));
+	if (category === "extra") return pickOne(filterSupportedPool(EXTRA_POOL));
+	if (category === "zhulu") return pickOne(filterSupportedPool(ZHULU_POOL));
+	if (category === "mount") return pickOne(filterSupportedPool(MOUNT_POOL));
+	if (category === "puyuan") return pickOne(filterSupportedPool(PUYUAN_POOL));
+	const combined = filterSupportedPool([...STANDARD_POOL, ...EXTRA_POOL, ...ZHULU_POOL]);
+	if (category === "trick") {
+		const list = combined.filter(t => isTrickCard(t[2]));
+		return pickOne(list.length ? list : combined);
+	}
+	if (category === "equip") {
+		const list = combined.filter(t => isEquipCard(t[2]));
+		return pickOne(list.length ? list : combined);
+	}
+	if (category === "rare") {
+		const list = combined.filter(t => isRareCard(t[2]));
+		return pickOne(list.length ? list : combined);
+	}
+	if (category === "common") {
+		const list = combined.filter(t => !isRareCard(t[2]) || ["sha", "shan", "tao", "jiu", "guohe", "shunshou"].includes(t[2]));
+		return pickOne(list.length ? list : combined);
+	}
+	return pickOne(combined);
+}
+
+export function rollCardChoices(category, count = 3) {
+	const res = [];
+	const used = new Set();
+	for (let i = 0; i < 40 && res.length < count; i++) {
+		const tuple = rollCardTuple(category);
+		if (!tuple) break;
+		const key = `${tuple[2]}_${tuple[3] || ""}`;
+		if (!used.has(key) || i > 20) {
+			used.add(key);
+			res.push(makeDeckCard(tuple));
+		}
+	}
+	return res;
+}
+
+/** 剥离武将前缀取得纯中文名（如 "界刘备" -> "刘备"） */
+export function getCleanGeneralName(charId) {
+	if (!charId) return "";
+	if (typeof get?.rawName2 === "function") {
+		return get.rawName2(charId);
+	}
+	const raw = lib?.translate?.[charId] || charId;
+	return raw.replace(/^(?:界|标|新|旧|谋|族|势|SP|TW|OL|手杀|星|乐|幻|威|魔|玄|友|起|承|转|合)+/, "");
+}
+
+/** 从 lib.character 读取武将基础信息（兼容对象/数组两种格式） */
+export function getCharInfo(charId) {
+	const c = lib?.character?.[charId];
+	if (!c) return { id: charId, name: lib?.translate?.[charId] || charId, sex: "male", group: "qun", hp: 4, maxHp: 4, skills: [] };
+	if (Array.isArray(c)) {
+		const hpRaw = c[2];
+		const hp = typeof hpRaw === "number" ? hpRaw : parseInt(String(hpRaw).split("/")[0], 10) || 4;
+		const maxHp = typeof hpRaw === "number" ? hpRaw : parseInt(String(hpRaw).split("/")[1], 10) || hp;
+		return { id: charId, name: lib?.translate?.[charId] || charId, sex: c[0] || "male", group: c[1] || "qun", hp, maxHp, skills: Array.isArray(c[3]) ? c[3].slice() : [] };
+	}
+	return {
+		id: charId,
+		name: lib?.translate?.[charId] || charId,
+		sex: c.sex || "male",
+		group: c.group || "qun",
+		hp: c.hp || 4,
+		maxHp: c.maxHp || c.hp || 4,
+		skills: Array.isArray(c.skills) ? c.skills.slice() : [],
+	};
+}
+
+/** 按中文名或候选 ID 安全解析武将 ID */
+export function resolveCharacterId(candidates = [], chineseName = "", fallback = "caocao") {
+	for (const id of candidates) {
+		if (lib?.character?.[id]) return id;
+	}
+	if (chineseName && lib?.character) {
+		for (const id of Object.keys(lib.character)) {
+			if (id.startsWith("fh_") || id.startsWith("boss_") || id.startsWith("tafang_")) continue;
+			if (lib.translate?.[id] === chineseName) return id;
+		}
+		for (const id of Object.keys(lib.character)) {
+			if (id.startsWith("fh_") || id.startsWith("boss_") || id.startsWith("tafang_")) continue;
+			if (getCleanGeneralName(id) === chineseName) return id;
+		}
+	}
+	if (lib?.character?.[fallback]) return fallback;
+	const first = Object.keys(lib?.character || {}).find(k => !k.startsWith("fh_") && !k.startsWith("boss_"));
+	return first || "caocao";
+}
+
+/** 按候选列表安全解析已有技能 ID，缺失则返回自定义 fallbackId */
+export function resolveSkillId(candidates = [], fallbackId = null) {
+	for (const id of candidates) {
+		if (lib?.skill?.[id]) return id;
+	}
+	return fallbackId;
+}
+
+/** 获取可用玩家武将池（自动过滤官方禁将、不可选/BOSS/隐藏武将与已有同名武将） */
+export function getEligibleGeneralPool({ isInitial = false, owned = [], filter = null } = {}) {
+	const ownedSet = new Set(owned);
+	const ownedNames = new Set(owned.map(getCleanGeneralName));
+	const userBanned = new Set([...(lib?.config?.forbidall || []), ...(lib?.config?.fenghuo_banned || [])]);
+	const res = [];
+	for (const [id, info] of Object.entries(lib?.character || {})) {
+		if (!info) continue;
+		if (id.startsWith("fh_") || id.startsWith("boss_") || id.startsWith("tafang_") || id.startsWith("stone_") || id.startsWith("chess_") || id.startsWith("hs_") || id.startsWith("key_") || id.startsWith("pal_") || id.startsWith("swd_") || id.startsWith("yxs_") || id.startsWith("gjqt_") || id.startsWith("gw_") || id.startsWith("ow_") || id.startsWith("mtg_")) {
+			continue;
+		}
+		if (info.isUnseen || info.isBoss || info.isAiForbidden || info.isMinskin) continue;
+		if (Array.isArray(info) && info[4]?.some(t => t === "unseen" || t === "forbidai" || t === "boss")) continue;
+		if (userBanned.has(id)) continue;
+		if (typeof lib?.filter?.characterDisabled === "function" && lib.filter.characterDisabled(id)) continue;
+		if (ownedSet.has(id)) continue;
+		const parsed = getCharInfo(id);
+		if (!parsed.skills.length) continue;
+		if (parsed.maxHp <= 0 || parsed.maxHp > 8) continue;
+		const clean = getCleanGeneralName(id);
+		if (ownedNames.has(clean)) continue;
+		if (BANNED_GENERAL_NAMES.includes(clean)) continue;
+		if (isInitial && INITIAL_EXCLUDED_GENERAL_NAMES.includes(clean)) continue;
+		if (filter && !filter(id, parsed)) continue;
+		res.push(id);
+	}
+	// 兜底：若玩家关闭了过多武将包导致池子空
+	if (!res.length) {
+		for (const id of Object.keys(lib?.character || {})) {
+			if (!id.startsWith("fh_") && !ownedSet.has(id)) res.push(id);
+			if (res.length >= 20) break;
+		}
+	}
+	return res;
+}
+
+/** 抽取具有「马术」技能的随机武将（供【马术宝典】使用） */
+export function pickMashuGeneral(owned = []) {
+	const pool = getEligibleGeneralPool({
+		owned,
+		filter: (_id, info) => info.skills.some(sk => sk === "mashu" || sk.includes("mashu") || lib?.translate?.[sk] === "马术"),
+	});
+	return pickOne(pool.length ? pool : getEligibleGeneralPool({ owned }));
+}
+
+/** 计算套装收集状态（严格还原：失去/替换部件计数不减；【大饼】需求 -1） */
+export function getSetStatus(run) {
+	const collectedIds = new Set(run.collectedItems || []);
+	const hasDabing = (run.passives || []).includes("dabing");
+	const reduction = hasDabing ? 1 : 0;
+
+	return SETS.map(set => {
+		const members = ITEMS.filter(it => it.set === set.id);
+		const ownedMembers = members.filter(it => collectedIds.has(it.id));
+		const count = ownedMembers.length;
+		const activeTiers = set.tiers.filter(t => count >= Math.max(1, t.count - reduction));
+		const isFull = count >= set.total;
+		return {
+			...set,
+			members,
+			ownedMemberIds: ownedMembers.map(m => m.id),
+			count,
+			reduction,
+			activeTiers,
+			isFull,
+		};
+	});
+}
+
+/** 判断某套装某档位是否激活 */
+export function hasSetTier(run, setId, tierCount) {
+	if (!run) return false;
+	const collectedIds = new Set(run.collectedItems || []);
+	const reduction = (run.passives || []).includes("dabing") ? 1 : 0;
+	const count = ITEMS.filter(it => it.set === setId && collectedIds.has(it.id)).length;
+	return count >= Math.max(1, tierCount - reduction);
+}
+
+/** 获取当前已激活的套装技能总数（供【张琪瑛的法箓】使用） */
+export function getActiveSetSkillCount(run) {
+	return getSetStatus(run).reduce((sum, s) => sum + s.activeTiers.length, 0);
+}
+
+/** 计算受「乐舞套」加成的实际触发概率（返回 0–100） */
+export function getEffectiveProb(run, basePercent) {
+	let bonus = 0;
+	if (hasSetTier(run, "yuewu", 5)) bonus += 40;
+	if (hasSetTier(run, "yuewu", 3)) bonus += 10;
+	return Math.min(100, Math.max(0, basePercent + bonus));
+}
+
+export function rollProb(run, basePercent) {
+	return Math.random() * 100 < getEffectiveProb(run, basePercent);
+}
+
+/** 获取当前难度下允许出现的道具池（自动排除已持有的被动道具与非困难模式的乐舞套） */
+export function getAvailableItemPool(run, { type = null, quality = null, minQuality = null, set = null, excludeOwnedPassive = true, excludeCurrentActive = false } = {}) {
+	const allowYuewu = run.difficulty === "hard" || getExtConfig("yuewu_all_diff", false);
+	const ownedPassives = new Set(run.passives || []);
+	const qRank = { 普通: 1, 稀有: 2, 传说: 3 };
+	return ITEMS.filter(it => {
+		if (!allowYuewu && it.set === "yuewu") return false;
+		if (type && it.type !== type) return false;
+		if (quality && it.quality !== quality) return false;
+		if (minQuality && (qRank[it.quality] || 1) < (qRank[minQuality] || 1)) return false;
+		if (set && it.set !== set) return false;
+		if (excludeOwnedPassive && it.type === "被动" && ownedPassives.has(it.id)) return false;
+		if (excludeCurrentActive && it.type === "主动" && run.activeItem === it.id) return false;
+		return true;
+	});
+}
+
+/** 按品质权重随机抽取道具（残暴值越高，高级道具权重越高） */
+export function pickWeightedItem(run, opts = {}) {
+	const pool = getAvailableItemPool(run, opts);
+	if (!pool.length) return null;
+	const luck = ((run.canbao || 0) * 0.22 + (opts.highTier ? 28 : 0)) / 100;
+	const weighted = pool.map(it => {
+		let w = QUALITY_META[it.quality]?.weight || 30;
+		if (it.quality === "传说") w *= 1 + luck * 2.2;
+		else if (it.quality === "稀有") w *= 1 + luck * 1.1;
+		return { it, w };
+	});
+	const total = weighted.reduce((s, x) => s + x.w, 0);
+	let r = Math.random() * total;
+	for (const x of weighted) {
+		r -= x.w;
+		if (r <= 0) return x.it;
+	}
+	return weighted[weighted.length - 1].it;
+}
+
+export function rollItemChoices(run, count = 3, opts = {}) {
+	const chosen = [];
+	const seen = new Set();
+	for (let i = 0; i < 60 && chosen.length < count; i++) {
+		const it = pickWeightedItem(run, opts);
+		if (!it) break;
+		if (!seen.has(it.id)) {
+			seen.add(it.id);
+			chosen.push(it);
+		}
+	}
+	return chosen;
+}
+
+/** 获取武将头像 URL（复用无名杀自带路径，加载失败由 CSS 优雅回退） */
+export function getGeneralAvatarUrl(charId) {
+	if (!charId) return "";
+	try {
+		const url = `${lib.assetURL}image/character/${charId}.jpg`;
+		return url;
+	} catch {
+		return "";
+	}
+}
+
+export function getItemById(id) {
+	return ITEM_MAP[id] || null;
+}
+
+export const GROUP_LABEL = { wei: "魏", shu: "蜀", wu: "吴", qun: "群", jin: "晋", shen: "神", western: "西", key: "键", ye: "野" };
+export const GROUP_COLOR = { wei: "#5a9bd5", shu: "#e06666", wu: "#6aa84f", qun: "#b4a7d6", jin: "#9c72c9", shen: "#f1c232" };

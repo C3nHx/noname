@@ -7,7 +7,7 @@ import { security, initializeSandboxRealms } from "@/util/sandbox.js";
 import { CacheContext } from "@/library/cache/cacheContext.js";
 import { importCardPack, importCharacterPack, importExtension, importMode } from "./import.js";
 import { loadCard, loadCardPile, loadCharacter, loadExtension, loadMode, loadPlay } from "./loading.js";
-import { supportsExtension } from "../util/bundled-extensions.js";
+import { bundledExtensions, supportsExtension } from "../util/bundled-extensions.js";
 
 // 无名杀，启动！
 export async function boot() {
@@ -645,6 +645,21 @@ async function getExtensionList() {
 	};
 
 	const extensions: string[] = config.get("extensions");
+	// 为已有旧存档自动补录新增的纯脚本内置扩展（如「烽火连天」），若用户已手动关闭过则尊重原设置
+	let bundledAdded = false;
+	for (const ext of bundledExtensions) {
+		if (!("textSafe" in ext && ext.textSafe)) continue;
+		if (!extensions.includes(ext.name)) {
+			extensions.push(ext.name);
+			bundledAdded = true;
+		}
+		if (!config.has(`extension_${ext.name}_enable`)) {
+			await game.promises.saveConfig(`extension_${ext.name}_enable`, true);
+		}
+	}
+	if (bundledAdded) {
+		await game.promises.saveConfig("extensions", extensions);
+	}
 	const toLoad: string[] = [];
 	toLoad.addArray(config.get("plays").filter(i => config.get("all").plays.includes(i)));
 	toLoad.addArray(extensions);

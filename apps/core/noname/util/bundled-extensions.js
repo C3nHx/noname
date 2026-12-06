@@ -8,6 +8,7 @@ export const bundledExtensions = [
 	{ name: "懒人包", runtime: "web" },
 	{ name: "应用配置", runtime: "electron" },
 	{ name: "拖拽读取", runtime: "electron" },
+	{ name: "烽火连天", runtime: "web", textSafe: true },
 ];
 
 const electronExtensions = new Set(bundledExtensions.filter(extension => extension.runtime === "electron").map(extension => extension.name));
@@ -19,5 +20,6 @@ export function supportsExtension(name, hasElectron) {
 
 export function hasBundledResources(name, isReady) {
 	const extension = bundledExtensions.find(extension => extension.name === name);
-	return !extension || (isReady(name) && (extension.requires ?? []).every(dependency => hasBundledResources(dependency, isReady)));
+	if (!extension || extension.textSafe) return true;
+	return isReady(name) && (extension.requires ?? []).every(dependency => hasBundledResources(dependency, isReady));
 }

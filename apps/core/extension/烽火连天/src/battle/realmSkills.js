@@ -1,0 +1,1076 @@
+// 场景技「兵尽」、12 个副将/骑兵技、以及全部 24 个「境」BOSS 与高低层通用技能（全 Async Content；将灵与装备技位于 spiritSkills.js）
+import { lib, game, get, _status } from "noname";
+import { BINGJIN_ROUND } from "../constants.js";
+import { pickOne, randInt } from "../core/helpers.js";
+
+const TYPE_LABEL = { basic: "本", trick: "囊", equip: "备" };
+
+export const realmSkills = {
+	// ======================== 场景技：兵尽（>10轮每轮结束失1体力） ========================
+	fh_bingjin: {
+		charlotte: true,
+		superCharlotte: true,
+		forced: true,
+		trigger: { player: "phaseEnd" },
+		filter() {
+			return game.roundNumber > BINGJIN_ROUND;
+		},
+		async content(_e, _t, player) {
+			game.log(player, `触发场景技【兵尽】（第 ${game.roundNumber} 轮），失去 1 点体力`);
+			await player.loseHp(1);
+		},
+	},
+
+	// ======================== 副将技能（固定 AI 托管） ========================
+	fh_dep_yicong: {
+		forced: true,
+		mod: {
+			globalTo: (_from, to, dist) => (to.hp <= 2 ? dist + 1 : dist),
+		},
+		trigger: { source: "damageBegin2", player: "phaseUseBegin" },
+		filter(event, player, name) {
+			if (name === "phaseUseBegin") return true;
+			return event.card?.name === "sha" && !player.storage.fh_yc_used;
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "phaseUseBegin") player.storage.fh_yc_used = false;
+			else {
+				player.storage.fh_yc_used = true;
+				trigger.num++;
+			}
+		},
+	},
+	fh_dep_hubao_sk: {
+		forced: true,
+		mod: { cardUsable: (card, _p, num) => (card?.name === "sha" ? num + 1 : num) },
+		trigger: { global: "gameStart" },
+		async content(_e, _t, player) {
+			if (lib.card.qinggang) await player.equip(game.createCard("qinggang", "spade", 6));
+			if (lib.card.chitu) await player.equip(game.createCard("chitu", "heart", 5));
+		},
+	},
+	fh_dep_langqi_sk: {
+		forced: true,
+		trigger: { source: "damageSource" },
+		filter: e => e.card?.name === "sha" && e.player?.isAlive(),
+		async content(_e, trigger, player) {
+			const c = pickOne(trigger.player.getCards("he"));
+			if (c) await trigger.player.discard({ cards: [c] });
+			await player.draw(1);
+		},
+	},
+	fh_dep_xianzhen_sk: {
+		forced: true,
+		usable: 1,
+		trigger: { player: "damageBegin4" },
+		filter: e => e.num > 0,
+		async content(_e, trigger) {
+			trigger.num--;
+		},
+	},
+	fh_dep_qingzhou_sk: {
+		forced: true,
+		trigger: { player: ["phaseDrawBegin2", "phaseJieshuBegin"] },
+		async content(event, trigger, player) {
+			if (event.triggername === "phaseDrawBegin2") {
+				trigger.num++;
+			} else if (game.me?.isAlive() && game.me !== player && player.countCards("h") > 2) {
+				const c = pickOne(player.getCards("h"));
+				if (c) await game.me.gain({ cards: [c], source: player, animate: "giveAuto" });
+			}
+		},
+	},
+	fh_dep_wudang_sk: {
+		forced: true,
+		mod: { targetInRange: card => (card?.name === "sha" ? true : undefined) },
+		trigger: { source: "damageSource" },
+		async content(_e, _t, player) {
+			if (Math.random() < 0.5) await player.draw(1);
+		},
+	},
+	fh_dep_danyang_sk: {
+		forced: true,
+		trigger: { player: "phaseZhunbeiBegin" },
+		async content(_e, _t, player) {
+			const t = pickOne(game.filterPlayer(p => p.side !== player.side && p.countCards("he") > 0));
+			if (t) {
+				const c = pickOne(t.getCards("he"));
+				if (c) await t.discard({ cards: [c] });
+			}
+		},
+	},
+	fh_dep_yishi_sk: {
+		forced: true,
+		trigger: { player: "phaseJieshuBegin" },
+		filter: () => game.me?.isAlive() && game.me.isDamaged(),
+		async content() {
+			await game.me.recover(1);
+		},
+	},
+	fh_dep_junshi_sk: {
+		forced: true,
+		trigger: { player: "phaseZhunbeiBegin" },
+		filter: () => game.me?.isAlive(),
+		async content() {
+			await game.me.draw(1);
+		},
+	},
+	fh_dep_xiandeng_sk: {
+		forced: true,
+		usable: 1,
+		trigger: { player: "useCard" },
+		filter: e => e.card?.name === "sha",
+		async content(_e, trigger) {
+			trigger.directHit.addArray(game.players);
+		},
+	},
+	fh_dep_jiefan_sk: {
+		forced: true,
+		trigger: { global: "damageBegin4" },
+		filter: (e, p) => e.player === game.me && e.num > 0 && p.hp > 1 && p.storage.fh_jf_r !== game.roundNumber,
+		async content(_e, trigger, player) {
+			player.storage.fh_jf_r = game.roundNumber;
+			trigger.num--;
+			await player.loseHp(1);
+			game.log(player, "【解烦卫】替主将分担了 1 点伤害");
+		},
+	},
+	fh_dep_tengjia_sk: {
+		forced: true,
+		trigger: { target: "useCardToBefore", player: "damageBegin4" },
+		filter(event, _p, name) {
+			if (name === "useCardToBefore") return ["nanman", "wanjian"].includes(event.card?.name) || (event.card?.name === "sha" && !event.card.nature);
+			return event.nature === "fire";
+		},
+		async content(event, trigger) {
+			if (event.triggername === "useCardToBefore") trigger.cancel();
+			else trigger.num++;
+		},
+	},
+
+	// ======================== 24 境域 & BOSS 专属技能 ========================
+	// 1. 宦官境
+	fh_boss_eunuch_immune: {
+		forced: true,
+		mod: { targetEnabled: card => (card?.name === "juedou" || card?.name === "lebu" ? false : undefined) },
+	},
+	fh_boss_zhangrang_limit: {
+		forced: true,
+		trigger: { global: ["damageEnd", "phaseAfter"] },
+		filter(event, player, name) {
+			if (name === "phaseAfter") return true;
+			return event.player === player && _status.currentPhase === game.me;
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "phaseAfter") {
+				player.storage.fh_zr_dmg = 0;
+			} else {
+				player.storage.fh_zr_dmg = (player.storage.fh_zr_dmg || 0) + trigger.num;
+				if (player.storage.fh_zr_dmg > 5 && game.me) {
+					game.me.addTempSkill("fh_zr_lock", "phaseAfter");
+					game.log(player, "触发【张让威权】，本回合伤害超限，限制用牌！");
+				}
+			}
+		},
+	},
+	fh_zr_lock: {
+		charlotte: true,
+		mark: true,
+		marktext: "诏限",
+		intro: { name: "张让限制", content: "本回合不能再用牌指定目标" },
+		mod: { cardEnabled: () => false },
+	},
+	fh_boss_zhangrang_rage: {
+		forced: true,
+		trigger: { player: "damageEnd", source: "damageBegin2" },
+		async content(event, trigger, player) {
+			if (event.triggername === "damageEnd") {
+				player.storage.fh_zr_rage = Math.min(4, (player.storage.fh_zr_rage || 0) + 1);
+			} else if (player.storage.fh_zr_rage > 0) {
+				trigger.num += player.storage.fh_zr_rage;
+				player.storage.fh_zr_rage = 0;
+			}
+		},
+	},
+	fh_boss_yingsi: {
+		forced: true,
+		trigger: { player: "phaseZhunbeiBegin" },
+		async content(_e, _t, player) {
+			await player.draw(4);
+		},
+	},
+
+	// 2. 西园境 / 帝王境
+	fh_boss_baquan: {
+		forced: true,
+		trigger: { global: "useCard" },
+		filter(event, player) {
+			if (event.player.side === player.side || event.card?.name !== "sha") return false;
+			return event.player.getHistory("useCard", e => e.card?.name === "sha").length >= 3;
+		},
+		async content(_e, trigger, player) {
+			game.log(player, "【霸权】触发，", trigger.player, "失去 1 点体力");
+			await trigger.player.loseHp(1);
+		},
+	},
+	fh_boss_fuchou: {
+		forced: true,
+		trigger: { global: "damageEnd", source: "damageBegin2" },
+		filter(event, player, name) {
+			if (name === "damageEnd") return event.player.side === player.side && event.player.hasSkill("fh_boss_fuchou");
+			return (player.storage.fh_fuchou || 0) > 0;
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "damageEnd") player.storage.fh_fuchou = Math.min(5, (player.storage.fh_fuchou || 0) + 1);
+			else trigger.num += player.storage.fh_fuchou || 0;
+		},
+	},
+	fh_boss_tianyou: {
+		forced: true,
+		trigger: { target: "useCardToBefore" },
+		filter: (e, p) => e.player && e.player.side !== p.side,
+		async content(_e, trigger, player) {
+			const want = get.type(trigger.card, "trick");
+			const res = await player.judge().forResult();
+			if (res.card && get.type(res.card, "trick") !== want) {
+				trigger.cancel();
+				game.log(player, "【天佑】生效，", trigger.card, "无效！");
+			}
+		},
+	},
+
+	// 3. 黄巾境
+	fh_boss_xingchou: {
+		forced: true,
+		trigger: { global: "dying", source: "damageBegin2" },
+		filter(event, player, name) {
+			if (name === "dying") return event.player.side === player.side && event.player !== player;
+			return (player.storage.fh_xingchou || 0) > 0;
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "dying") {
+				player.storage.fh_xingchou = (player.storage.fh_xingchou || 0) + 1;
+				game.log(player, "触发【兴仇】，本局伤害永久 +1（当前 +", player.storage.fh_xingchou, "）");
+			} else {
+				trigger.num += player.storage.fh_xingchou || 0;
+			}
+		},
+	},
+	fh_boss_huitu: {
+		forced: true,
+		trigger: { global: "dieAfter" },
+		filter(event, player) {
+			const floor = _status.fhRun?.floor || 1;
+			return floor >= 3 && event.player !== player && event.player.side === player.side && !event.player._fhShibaRevived;
+		},
+		async content(_e, trigger, player) {
+			const dead = trigger.player;
+			dead._fhShibaRevived = true;
+			dead.revive(4);
+			dead.init("fh_npc_shiba");
+			dead.side = player.side;
+			dead.identity = "fan";
+			dead.setIdentity("尸魃");
+			await dead.draw(2);
+			game.log(player, "发动【秽土】，将", dead, "复生为【黄天尸魃】！");
+		},
+	},
+	fh_boss_shiba_sk: {
+		forced: true,
+		trigger: { player: ["damageEnd", "damageBegin4", "phaseAfter"] },
+		filter(event, player, name) {
+			if (name === "damageBegin4") return player.storage.fh_shiba_hit && event.num > 1;
+			return true;
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "phaseAfter") player.storage.fh_shiba_hit = false;
+			else if (event.triggername === "damageBegin4") trigger.num = 1;
+			else {
+				player.storage.fh_shiba_hit = true;
+				await player.draw(1);
+			}
+		},
+	},
+	fh_boss_luocao: {
+		forced: true,
+		trigger: { target: "useCardToBefore" },
+		filter: e => e.card?.name === "sha",
+		async content(_e, trigger, player) {
+			const res = await player.judge().forResult();
+			if (res.color && res.color === get.color(trigger.card)) {
+				trigger.cancel();
+				game.log(player, "【落草】生效，同色【杀】无效！");
+			}
+		},
+	},
+	fh_boss_sanhe: {
+		forced: true,
+		trigger: { player: "damageEnd" },
+		async content(_e, _t, player) {
+			await player.draw(3);
+		},
+	},
+	fh_boss_baodong: {
+		trigger: { player: "phaseDrawEnd" },
+		filter: (_e, p) => p.countCards("h", c => c.name === "sha") > 0,
+		async content(_e, _t, player) {
+			const target = pickOne(game.filterPlayer(p => p.side !== player.side && player.canUse("sha", p, false)));
+			const sha = player.getCards("h", c => c.name === "sha")[0];
+			if (target && sha) {
+				await player.useCard({ card: sha, targets: [target] });
+			}
+		},
+	},
+	fh_boss_shouchong: {
+		forced: true,
+		usable: 1,
+		trigger: { global: "damageBegin2" },
+		filter: (e, p) => e.source && e.source.side === p.side && _status.currentPhase === e.source,
+		async content(_e, trigger) {
+			trigger.num++;
+		},
+	},
+
+	// 4. 墨客境
+	fh_boss_mobao: {
+		forced: true,
+		trigger: { source: "damageBegin2", player: "damageBegin4" },
+		filter: e => !!e.card,
+		async content(event, trigger) {
+			const color = get.color(trigger.card);
+			if (event.triggername === "damageBegin4" && color === "red") {
+				trigger.cancel();
+			} else if (color === "black") {
+				trigger.num++;
+			}
+		},
+	},
+	fh_boss_yuanbi: {
+		forced: true,
+		trigger: { player: "damageBegin4" },
+		filter: e => e.source && e.source.getAttackRange() < 4,
+		async content(_e, trigger, player) {
+			trigger.cancel();
+			game.log(player, "【远避】生效（攻击范围不足 4），伤害无效！");
+		},
+	},
+
+	// 5. 音律境（嵇康和弦 + 明确 HUD 提示！）
+	fh_boss_hexian: {
+		forced: true,
+		trigger: { global: ["phaseUseBegin", "useCardAfter"] },
+		filter(event, player) {
+			return event.player && event.player.side !== player.side && _status.currentPhase === event.player;
+		},
+		async content(event, trigger, player) {
+			const target = trigger.player;
+			const rollNext = () => {
+				const t = pickOne(["basic", "trick", "equip"]);
+				target.storage.fh_hexian_type = t;
+				target.addTempSkill("fh_hexian_mark", "phaseUseAfter");
+				target.markSkill("fh_hexian_mark");
+				if (typeof _status.fhUpdateHud === "function") _status.fhUpdateHud();
+				return t;
+			};
+			if (event.triggername === "phaseUseBegin") {
+				const next = rollNext();
+				game.log(player, "【和弦】为", target, `声明了牌类别：【${TYPE_LABEL[next]}】`);
+			} else if (target.storage.fh_hexian_type) {
+				const usedType = get.type(trigger.card, "trick");
+				const want = target.storage.fh_hexian_type;
+				if (usedType !== want) {
+					game.log(player, "【和弦】断音！", target, "使用了非声明类别牌，结束出牌阶段！");
+					target.storage.fh_hexian_type = null;
+					const phaseUse = trigger.getParent("phaseUse");
+					if (phaseUse) phaseUse.skipped = true;
+					target.endPhase?.();
+					if (typeof _status.fhUpdateHud === "function") _status.fhUpdateHud();
+				} else {
+					const next = rollNext();
+					game.log(player, "【和弦】续奏，下张声明：【", TYPE_LABEL[next], "】");
+				}
+			}
+		},
+	},
+	fh_hexian_mark: {
+		charlotte: true,
+		mark: true,
+		marktext: "弦",
+		intro: {
+			name: "嵇康·和弦声明",
+			content(storage, player) {
+				const map = { basic: "基本牌（本）", trick: "锦囊牌（囊）", equip: "装备牌（备）" };
+				return `当前必须使用：${map[player.storage.fh_hexian_type] || "任意"}，否则结算后强行结束出牌阶段！`;
+			},
+			markcount(_s, player) {
+				return TYPE_LABEL[player.storage.fh_hexian_type] || "弦";
+			},
+		},
+	},
+	fh_boss_mingxiang: {
+		forced: true,
+		trigger: { global: "phaseEnd" },
+		filter: (_e, p) => p.isDamaged(),
+		async content(_e, _t, player) {
+			await player.recover(player.maxHp - player.hp);
+		},
+	},
+	fh_boss_drum: {
+		forced: true,
+		trigger: { player: "phaseJieshuBegin" },
+		async content(_e, _t, player) {
+			if (game.me?.isAlive()) {
+				const cardName = Math.random() < 0.5 ? "nanman" : "wanjian";
+				await player.useCard({ card: { name: cardName, isCard: true }, targets: [game.me] });
+			}
+		},
+	},
+
+	// 6. 南蛮境
+	fh_boss_manchuang: {
+		forced: true,
+		trigger: { global: ["damageEnd", "phaseJieshuBegin"] },
+		filter(event, player, name) {
+			if (name === "damageEnd") return event.card?.name === "nanman" && event.player.side !== player.side;
+			return event.player.side !== player.side && (event.player.storage.fh_manchuang || 0) >= 7;
+		},
+		async content(event, trigger) {
+			if (event.triggername === "damageEnd") {
+				trigger.player.storage.fh_manchuang = (trigger.player.storage.fh_manchuang || 0) + 1;
+				trigger.player.addSkill("fh_manchuang_tag");
+				trigger.player.markSkill("fh_manchuang_tag");
+			} else {
+				game.log(trigger.player, "【蛮创】标记达到 7 个，立即阵亡！");
+				await trigger.player.die();
+			}
+		},
+	},
+	fh_manchuang_tag: {
+		charlotte: true,
+		mark: true,
+		marktext: "蛮",
+		intro: { name: "蛮创", content: "达到 7 个时回合结束立即阵亡" },
+		markcount: (_s, p) => p.storage.fh_manchuang || 0,
+	},
+	fh_boss_manxi: {
+		forced: true,
+		trigger: { source: "damageBegin2" },
+		filter: e => (e.player?.storage?.fh_manchuang || 0) > 0,
+		async content(_e, trigger) {
+			trigger.num += trigger.player.storage.fh_manchuang || 0;
+		},
+	},
+
+	// 7. 上将境
+	fh_boss_mazhan: {
+		forced: true,
+		trigger: { player: "damageBegin4" },
+		filter(event) {
+			if (!event.source) return false;
+			return !event.source.countCards("e", c => ["equip3", "equip4", "equip6"].includes(get.subtype(c)));
+		},
+		async content(_e, trigger, player) {
+			trigger.cancel();
+			game.log(player, "【马战】生效（伤害来源未装备坐骑），伤害无效！");
+		},
+	},
+	fh_boss_wumeng: {
+		forced: true,
+		usable: 1,
+		trigger: { global: "loseAfter" },
+		filter: (e, p) => e.player.side !== p.side && _status.currentPhase !== e.player && e.player.hp > 1 && e.cards?.length > 0,
+		async content(_e, trigger, player) {
+			await trigger.player.damage({ num: 1, source: player });
+		},
+	},
+	fh_boss_yuma: {
+		forced: true,
+		trigger: { global: "useCard" },
+		filter: e => e.card && ["equip3", "equip4", "equip6"].includes(get.subtype(e.card)),
+		async content(_e, _t, player) {
+			const noHorse = game.filterPlayer(p => p.side !== player.side && !p.countCards("e", c => ["equip3", "equip4", "equip6"].includes(get.subtype(c))));
+			if (noHorse.length) await noHorse[0].damage({ num: 2, source: player });
+			else await player.draw(2);
+		},
+	},
+	fh_boss_jingjue: {
+		forced: true,
+		trigger: { player: "loseAfter" },
+		filter: (e, p) => _status.currentPhase !== p && e.hs?.length > 0,
+		async content(_e, _t, player) {
+			const t = pickOne(game.filterPlayer(p => p.side !== player.side));
+			if (t) await t.damage({ num: 1, source: player });
+		},
+	},
+
+	// 8. 奇人境 / 神医境 / 逐鹿境
+	fh_boss_tiebi: {
+		forced: true,
+		trigger: { target: "useCardToBefore" },
+		filter: e => e.card && get.color(e.card) !== "none" && (e.card.name === "sha" || get.tag(e.card, "damage")),
+		async content(_e, trigger, player) {
+			trigger.cancel();
+			game.log(player, "【铁壁】生效，有色伤害牌无效！");
+		},
+	},
+	fh_boss_xianti: {
+		forced: true,
+		trigger: { player: ["damageBegin4", "loseAfter"] },
+		filter(event, player, name) {
+			if (name === "damageBegin4") return true;
+			return player.countCards("h") === 0 && event.hs?.length > 0;
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "damageBegin4") trigger.cancel();
+			else if (player.hp > 0) await player.loseHp(player.hp);
+		},
+	},
+	fh_boss_bihu: {
+		forced: true,
+		trigger: { target: "useCardToBefore", player: "gainAfter", global: "phaseAfter" },
+		filter(event, player, name) {
+			if (name === "gainAfter" || name === "phaseAfter") return true;
+			return !player.storage.fh_bihu_gained && (event.card?.name === "sha" || (get.tag(event.card, "damage") && !["shuiyanqijunx", "luojing"].includes(event.card?.name)));
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "phaseAfter") player.storage.fh_bihu_gained = false;
+			else if (event.triggername === "gainAfter") player.storage.fh_bihu_gained = true;
+			else {
+				trigger.cancel();
+				game.log(player, "【闭户】生效（本回合未获得牌），此牌无效！");
+			}
+		},
+	},
+	fh_boss_taiping: {
+		forced: true,
+		trigger: { player: "phaseJieshuBegin" },
+		async content(_e, _t, player) {
+			await player.draw(2);
+			if (player.isDamaged()) await player.recover(1);
+		},
+	},
+
+	// 9. 眷侣境
+	fh_boss_jiban: {
+		forced: true,
+		trigger: { player: "damageEnd", source: "damageBegin2" },
+		filter(event, _p, name) {
+			if (name === "damageEnd") return !!event.source;
+			return (event.player?.storage?.fh_jiban_mark || 0) > 0;
+		},
+		async content(event, trigger) {
+			if (event.triggername === "damageEnd") {
+				trigger.source.storage.fh_jiban_mark = (trigger.source.storage.fh_jiban_mark || 0) + 1;
+				trigger.source.addSkill("fh_jiban_tag");
+				trigger.source.markSkill("fh_jiban_tag");
+			} else {
+				trigger.num += trigger.player.storage.fh_jiban_mark || 0;
+			}
+		},
+	},
+	fh_jiban_tag: {
+		charlotte: true,
+		mark: true,
+		marktext: "绊",
+		intro: { name: "羁绊", content: "受到拥有【羁绊】角色的伤害增加标记数" },
+		markcount: (_s, p) => p.storage.fh_jiban_mark || 0,
+	},
+	fh_boss_chuchu: {
+		forced: true,
+		usable: 3,
+		trigger: { player: "damageBegin4" },
+		filter: e => !!e.source && e.num > 0,
+		async content(_e, trigger) {
+			if (trigger.source.countCards("he") > 0) {
+				await trigger.source.chooseToDiscard({ position: "he", forced: true });
+			}
+			if (trigger.num > 1 && Math.random() < 0.5) trigger.cancel();
+		},
+	},
+
+	// 10. 皇后境
+	fh_boss_zunhou: {
+		forced: true,
+		trigger: { player: "phaseZhunbeiBegin" },
+		async content(_e, _t, player) {
+			const best = game.filterPlayer(p => p !== player).sort((a, b) => b.countCards("h") - a.countCards("h"))[0];
+			if (!best) return;
+			const needDraw = Math.min(5, Math.max(0, best.countCards("h") - player.countCards("h")));
+			if (needDraw > 0) await player.draw(needDraw);
+			const needHp = Math.min(player.maxHp - player.hp, Math.max(0, best.hp - player.hp));
+			if (needHp > 0) await player.recover(Math.min(3, needHp));
+		},
+	},
+	fh_boss_shibi: {
+		forced: true,
+		usable: 1,
+		trigger: { player: "gainAfter" },
+		filter: (_e, p) => _status.currentPhase !== p,
+		async content(_e, _t, player) {
+			for (const a of game.filterPlayer(p => p.side === player.side && p.isDamaged())) {
+				await a.recover(1);
+			}
+		},
+	},
+	fh_boss_nongquan: {
+		forced: true,
+		trigger: { player: "damageEnd" },
+		async content(_e, _t, player) {
+			const enemies = game.filterPlayer(p => p.side !== player.side);
+			if (!enemies.length) return;
+			const minHp = Math.min(...enemies.map(p => p.hp));
+			const lowest = enemies.filter(p => p.hp === minHp);
+			if (lowest.length === 1) {
+				const t = lowest[0];
+				const hs = t.getCards("h");
+				if (hs.length) await t.discard({ cards: hs.slice(0, Math.min(2, hs.length)) });
+				await t.damage({ num: 2, source: player });
+			}
+		},
+	},
+
+	// 11. 说客境
+	fh_boss_lixun: {
+		forced: true,
+		trigger: { player: ["damageBegin4", "phaseUseBegin"] },
+		filter(event, player, name) {
+			if (name === "damageBegin4") return _status.currentPhase !== player && event.num > 0;
+			return (player.storage.fh_zhu || 0) > 0;
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "damageBegin4") {
+				player.storage.fh_zhu = (player.storage.fh_zhu || 0) + trigger.num;
+				trigger.cancel();
+			} else {
+				const zhu = player.storage.fh_zhu || 0;
+				player.storage.fh_zhu = 0;
+				const res = await player.judge().forResult();
+				if (res.number < zhu) {
+					if (player.countCards("h") >= zhu) await player.discard({ cards: player.getCards("h").slice(0, zhu) });
+					else await player.loseHp(zhu);
+				}
+			}
+		},
+	},
+	fh_boss_kuizhu: {
+		forced: true,
+		trigger: { player: "phaseUseEnd" },
+		async content(_e, _t, player) {
+			const top = game.filterPlayer().sort((a, b) => b.hp - a.hp)[0];
+			if (!top) return;
+			const need = Math.min(5, Math.max(0, top.hp - player.countCards("h")));
+			if (need > 0) await player.draw(need);
+		},
+	},
+	fh_boss_nizhuan: {
+		forced: true,
+		trigger: { global: "gameStart", target: "useCardToBefore" },
+		filter(event, player, name) {
+			if (name === "gameStart") return true;
+			return event.player !== player && event.card && get.suit(event.card) !== "none";
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "gameStart") {
+				player.storage.fh_nz_suit = pickOne(["spade", "heart", "club", "diamond"]);
+				return;
+			}
+			const suit = get.suit(trigger.card);
+			if (player.storage.fh_nz_suit && suit !== player.storage.fh_nz_suit) {
+				player.storage.fh_nz_suit = suit;
+				trigger.cancel();
+				game.log(player, "【逆转】生效，此牌无效并切换花色！");
+			}
+		},
+	},
+
+	// 12. 皓首境
+	fh_boss_haoshou: {
+		forced: true,
+		priority: -2,
+		trigger: { source: "damageBegin3" },
+		filter: e => e.num > 1,
+		async content(_e, trigger) {
+			trigger.num = Math.max(1, trigger.num - (game.roundNumber || 1));
+		},
+	},
+	fh_boss_yizhuang: {
+		forced: true,
+		trigger: { source: "damageBegin2" },
+		filter: e => e.card && (e.card.name === "sha" || get.tag(e.card, "damage")) && get.number(e.card) > 0,
+		async content(_e, trigger) {
+			trigger.num += Math.min(13, get.number(trigger.card));
+		},
+	},
+
+	// 13. 精兵境
+	fh_boss_junbei: {
+		forced: true,
+		trigger: { global: "phaseBegin" },
+		filter: (e, p) => e.player.side === p.side && e.player !== p,
+		async content(_e, _t, player) {
+			const x = game.countPlayer(p => p.side === player.side);
+			if (player.countCards("he") >= x) await player.discard({ cards: player.getCards("he").slice(0, x) });
+			else await player.loseHp(1);
+		},
+	},
+	fh_boss_bingying: {
+		forced: true,
+		trigger: { player: ["useCardAfter", "phaseEnd", "phaseUseBegin"] },
+		async content(event, trigger, player) {
+			if (event.triggername === "phaseUseBegin") {
+				player.storage.fh_by_last = null;
+				player.storage.fh_by_mark = 0;
+			} else if (event.triggername === "useCardAfter" && _status.currentPhase === player) {
+				const t = get.type(trigger.card, "trick");
+				if (player.storage.fh_by_last && player.storage.fh_by_last === t) {
+					const pu = trigger.getParent("phaseUse");
+					if (pu) pu.skipped = true;
+				} else {
+					player.storage.fh_by_mark = (player.storage.fh_by_mark || 0) + 1;
+				}
+				player.storage.fh_by_last = t;
+			} else if (event.triggername === "phaseEnd" && (player.storage.fh_by_mark || 0) > 0) {
+				const m = player.storage.fh_by_mark;
+				player.storage.fh_by_mark = 0;
+				const t = pickOne(game.filterPlayer(p => p.side !== player.side));
+				if (t) await t.damage({ num: m, source: player });
+			}
+		},
+	},
+	fh_boss_yulin: {
+		forced: true,
+		usable: 1,
+		trigger: { target: "useCardToBefore" },
+		filter: (e, p) => e.player.side !== p.side,
+		async content(_e, trigger) {
+			trigger.cancel();
+		},
+	},
+
+	// 14. 刺客境
+	fh_boss_huixin: {
+		forced: true,
+		trigger: { source: "damageBegin3" },
+		filter: e => e.num > 0,
+		async content(_e, trigger) {
+			trigger.num *= 2;
+		},
+	},
+	fh_boss_yincang: {
+		forced: true,
+		trigger: { target: "useCardToBefore" },
+		filter: e => e.card?.name === "sha" && !e.card.nature,
+		async content(_e, trigger) {
+			trigger.cancel();
+		},
+	},
+	fh_boss_duandao: {
+		forced: true,
+		trigger: { global: "phaseJieshuBegin" },
+		filter: (e, p) => e.player.side !== p.side && e.player.getHistory("useCard", u => u.card?.name === "sha").length >= 2,
+		async content(_e, trigger, player) {
+			await trigger.player.damage({ num: 2, source: player });
+		},
+	},
+
+	// 15. 丹青境
+	fh_boss_linmo: {
+		trigger: { target: "useCardToTargeted" },
+		filter: (e, p) => e.targets?.length === 1 && (e.card?.name === "sha" || get.type(e.card) === "trick") && p.countCards("h") > 0 && e.player !== p,
+		async content(_e, trigger, player) {
+			const c = pickOne(player.getCards("h"));
+			if (!c) return;
+			await player.discard({ cards: [c] });
+			if (trigger.player.isAlive() && player.canUse(trigger.card.name, trigger.player, false)) {
+				await player.useCard({ card: { name: trigger.card.name, isCard: true }, targets: [trigger.player] });
+			}
+		},
+	},
+
+	// 16. 枪王境
+	fh_boss_tongxin: {
+		trigger: { global: "damageBegin2" },
+		filter: (e, p) => e.source && e.source !== p && e.source.hasSkill("fh_boss_tongxin") && !e.player.hasSkill("fh_boss_tongxin") && p.countCards("h") > 0,
+		async content(_e, trigger, player) {
+			const c = pickOne(player.getCards("h"));
+			if (c) {
+				await player.discard({ cards: [c] });
+				trigger.num += 2;
+				game.log(player, "触发【同心】，令此次伤害 +2！");
+			}
+		},
+	},
+	fh_boss_zhanfan: {
+		forced: true,
+		trigger: { player: "damageEnd" },
+		filter: e => e.source && !e.source.getEquip(2) && e.num > 0,
+		async content(_e, trigger) {
+			await trigger.source.loseHp(Math.min(trigger.num, 3));
+		},
+	},
+
+	// 17. 慈母境
+	fh_boss_chenshui: {
+		forced: true,
+		trigger: { player: "phaseUseBefore" },
+		filter: (_e, p) => game.hasPlayer(t => t !== p && t.side === p.side && !t.hasSkill("fh_boss_chenshui")),
+		async content(_e, trigger, player) {
+			trigger.cancel();
+			const mom = game.findPlayer(t => t !== player && t.side === player.side && !t.hasSkill("fh_boss_chenshui"));
+			if (mom) mom.insertPhase();
+		},
+	},
+	fh_boss_suxing: {
+		forced: true,
+		trigger: { global: "dieAfter", source: "damageBegin2" },
+		filter(event, player, name) {
+			if (name === "dieAfter") return !player.storage.fh_sx_awake && event.player !== player;
+			return !!player.storage.fh_sx_awake;
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "dieAfter") {
+				player.storage.fh_sx_awake = true;
+				await player.draw(Math.min(5, Math.max(1, game.roundNumber || 1)));
+				player.insertPhase();
+			} else {
+				trigger.num += Math.min(5, Math.max(1, game.roundNumber || 1));
+			}
+		},
+	},
+	fh_boss_cimu: {
+		forced: true,
+		trigger: { player: "phaseZhunbeiBegin" },
+		filter: (_e, p) => p.countCards("h") > 0,
+		async content(_e, _t, player) {
+			const c = player.getCards("h").sort((a, b) => get.number(b) - get.number(a))[0];
+			const ally = game.findPlayer(t => t !== player && t.side === player.side);
+			if (c && ally) {
+				await ally.gain({ cards: [c], source: player, animate: "giveAuto" });
+				await ally.draw(Math.min(3, Math.ceil(get.number(c) / 4)));
+			}
+		},
+	},
+
+	// 18. 乱武境
+	fh_boss_shenkai: {
+		forced: true,
+		trigger: { player: "damageEnd" },
+		async content(_e, trigger, player) {
+			if (trigger.source && trigger.source.countCards("he") > 0) {
+				await trigger.source.chooseToDiscard({ position: "he", selectCard: Math.min(2, trigger.source.countCards("he")), forced: true });
+			}
+			await player.draw(2);
+		},
+	},
+	fh_boss_shenji: {
+		forced: true,
+		mod: {
+			cardUsable: (card, _p, num) => (card?.name === "sha" ? num + 2 : num),
+			selectTarget(card, _p, range) {
+				if (card?.name === "sha" && range[1] !== -1) range[1] += 2;
+			},
+		},
+	},
+	fh_boss_ding: {
+		forced: true,
+		trigger: { target: "useCardToBefore", player: "damageEnd", global: "phaseAfter" },
+		filter(event, player, name) {
+			if (name === "damageEnd" || name === "phaseAfter") return true;
+			return !player.storage.fh_ding_hurt && event.player !== player;
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "phaseAfter") player.storage.fh_ding_hurt = false;
+			else if (event.triggername === "damageEnd") player.storage.fh_ding_hurt = true;
+			else trigger.cancel();
+		},
+	},
+	fh_boss_luanwu_wansha: {
+		forced: true,
+		trigger: { global: "dying" },
+		filter: (e, p) => _status.currentPhase === p && e.player.countCards("h") > 0,
+		async content(_e, trigger, player) {
+			const c = pickOne(trigger.player.getCards("h"));
+			if (c) await player.gain({ cards: [c], source: trigger.player, animate: "gain2" });
+		},
+	},
+	fh_boss_luanwu_sk: {
+		forced: true,
+		trigger: { player: "phaseZhunbeiBegin" },
+		filter: () => game.me?.isAlive(),
+		async content(_e, _t, player) {
+			const res = await game.me
+				.chooseCard({
+					position: "h",
+					filterCard: c => c.name === "sha",
+					prompt: "【乱武】弃置 1 张【杀】令贾诩失 1 体力，否则你失 1 体力",
+				})
+				.forResult();
+			if (res?.bool && res.cards?.length) {
+				await game.me.discard({ cards: res.cards });
+				await player.loseHp(1);
+			} else {
+				await game.me.loseHp(1);
+			}
+		},
+	},
+	fh_boss_luanwu_weimu: {
+		forced: true,
+		trigger: { target: "useCardToBefore" },
+		filter: e => e.card && get.color(e.card) === "black",
+		async content(_e, trigger, player) {
+			if (get.type(trigger.card) === "trick") trigger.cancel();
+			else if (get.type(trigger.card) === "basic") await player.draw(1);
+		},
+	},
+	fh_boss_zhengtuo: {
+		forced: true,
+		trigger: { player: "damageBegin4" },
+		filter: (_e, p) => !p.isLinked(),
+		async content(_e, trigger, player) {
+			trigger.cancel();
+			game.log(player, "【挣脱】生效（未横置），免疫伤害！");
+		},
+	},
+
+	// 19. 谋定境
+	fh_boss_yinmi: {
+		forced: true,
+		trigger: { player: ["damageBegin4", "damageEnd"] },
+		filter(event, _p, name) {
+			if (name === "damageBegin4") return !event.linked;
+			return !!event.linked;
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "damageBegin4") trigger.cancel();
+			else await player.loseHp(1);
+		},
+	},
+
+	// 20. 仁义境 / 残暴境
+	fh_boss_yinhu: {
+		forced: true,
+		trigger: { player: "damageBegin4" },
+		filter: (e, p) => e.source && e.source.countCards("h") > p.countCards("h"),
+		async content(_e, trigger, player) {
+			trigger.cancel();
+			game.log(player, "【荫护】生效（来源手牌多于其），伤害无效！");
+		},
+	},
+	fh_boss_zhanyong: {
+		forced: true,
+		trigger: { player: ["useCard", "phaseAfter"], source: "damageBegin2" },
+		filter(event, player, name) {
+			if (name === "phaseAfter") return true;
+			if (name === "useCard") return event.card?.name === "sha";
+			return event.card?.name === "sha" && (player.storage.fh_zy_cnt || 0) > 0;
+		},
+		async content(event, trigger, player) {
+			if (event.triggername === "phaseAfter") player.storage.fh_zy_cnt = 0;
+			else if (event.triggername === "useCard") player.storage.fh_zy_cnt = (player.storage.fh_zy_cnt || 0) + 1;
+			else trigger.num += Math.max(0, (player.storage.fh_zy_cnt || 1) - 1);
+		},
+	},
+	fh_boss_taoqian: {
+		forced: true,
+		trigger: { global: "dying" },
+		filter: (e, p) => e.player !== p && _status.currentPhase !== p && p.maxHp > 1 && !p.storage.fh_tq_done,
+		async content(_e, _t, player) {
+			player.storage.fh_tq_done = true;
+			const lost = Math.min(8, player.maxHp - 1);
+			await player.loseMaxHp(lost);
+			await player.draw(lost);
+		},
+	},
+	fh_boss_lingruo: {
+		forced: true,
+		trigger: { player: "phaseZhunbeiBegin" },
+		async content(_e, _t, player) {
+			const t = game.findPlayer(p => p.side !== player.side && p.hp < player.hp);
+			if (t) await t.damage({ num: 2, source: player });
+		},
+	},
+};
+
+export const realmTranslate = {
+	fh_bingjin: "兵尽",
+	fh_bingjin_info: "场景技。当牌局轮数大于 10 后，每名角色回合结束时失去 1 点体力。",
+	fh_dep_yicong: "义从",
+	fh_dep_hubao_sk: "虎豹",
+	fh_dep_langqi_sk: "狼骑",
+	fh_dep_xianzhen_sk: "陷阵",
+	fh_dep_qingzhou_sk: "青州",
+	fh_dep_wudang_sk: "飞军",
+	fh_dep_danyang_sk: "丹阳",
+	fh_dep_yishi_sk: "医护",
+	fh_dep_junshi_sk: "参谋",
+	fh_dep_xiandeng_sk: "先登",
+	fh_dep_jiefan_sk: "解烦",
+	fh_dep_tengjia_sk: "藤甲",
+	fh_boss_eunuch_immune: "宦权",
+	fh_boss_zhangrang_limit: "威权",
+	fh_zr_lock: "诏限",
+	fh_boss_zhangrang_rage: "怨怒",
+	fh_boss_yingsi: "营私",
+	fh_boss_baquan: "霸权",
+	fh_boss_fuchou: "复仇",
+	fh_boss_tianyou: "天佑",
+	fh_boss_xingchou: "兴仇",
+	fh_boss_huitu: "秽土",
+	fh_boss_shiba_sk: "尸魃",
+	fh_boss_luocao: "落草",
+	fh_boss_sanhe: "三合",
+	fh_boss_baodong: "暴动",
+	fh_boss_shouchong: "首冲",
+	fh_boss_mobao: "墨宝",
+	fh_boss_yuanbi: "远避",
+	fh_boss_hexian: "和弦",
+	fh_hexian_mark: "和弦",
+	fh_boss_mingxiang: "冥想",
+	fh_boss_drum: "战鼓",
+	fh_boss_manchuang: "蛮创",
+	fh_manchuang_tag: "蛮创",
+	fh_boss_manxi: "蛮袭",
+	fh_boss_mazhan: "马战",
+	fh_boss_wumeng: "武猛",
+	fh_boss_yuma: "御马",
+	fh_boss_jingjue: "惊觉",
+	fh_boss_tiebi: "铁壁",
+	fh_boss_xianti: "仙体",
+	fh_boss_bihu: "闭户",
+	fh_boss_taiping: "太平",
+	fh_boss_jiban: "羁绊",
+	fh_jiban_tag: "羁绊",
+	fh_boss_chuchu: "楚楚",
+	fh_boss_zunhou: "尊后",
+	fh_boss_shibi: "侍婢",
+	fh_boss_nongquan: "弄权",
+	fh_boss_lixun: "利熏",
+	fh_boss_kuizhu: "馈珠",
+	fh_boss_nizhuan: "逆转",
+	fh_boss_haoshou: "皓首",
+	fh_boss_yizhuang: "益壮",
+	fh_boss_junbei: "军备",
+	fh_boss_bingying: "兵营",
+	fh_boss_yulin: "羽林",
+	fh_boss_huixin: "会心",
+	fh_boss_yincang: "隐藏",
+	fh_boss_duandao: "短刀",
+	fh_boss_linmo: "临摹",
+	fh_boss_tongxin: "同心",
+	fh_boss_zhanfan: "战反",
+	fh_boss_chenshui: "沉睡",
+	fh_boss_suxing: "苏醒",
+	fh_boss_cimu: "慈母",
+	fh_boss_shenkai: "神铠",
+	fh_boss_shenji: "神戟",
+	fh_boss_ding: "镇鼎",
+	fh_boss_luanwu_wansha: "完杀",
+	fh_boss_luanwu_sk: "乱武",
+	fh_boss_luanwu_weimu: "帷幕",
+	fh_boss_zhengtuo: "挣脱",
+	fh_boss_yinmi: "隐秘",
+	fh_boss_yinhu: "荫护",
+	fh_boss_zhanyong: "战勇",
+	fh_boss_taoqian: "托孤",
+	fh_boss_lingruo: "凌弱",
+};
