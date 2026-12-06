@@ -2,7 +2,10 @@
 import { lib, ui } from "noname";
 import { QUALITY_META } from "../constants.js";
 import { SET_MAP } from "../data/sets.js";
+import { EQUIP_QUALITY_META } from "../data/spiritEquips.js";
 import { getCardDisplayName, getCharInfo, getEligibleGeneralPool, getGeneralAvatarUrl, GROUP_COLOR, GROUP_LABEL, isRareCard, numToText, SUIT_COLOR, SUIT_SYMBOL } from "../core/helpers.js";
+import { getCardArtUrl, getEquipArtUrl, getItemArtUrl, getItemFallbackIcon } from "./art.js";
+import { createIcon, iconText } from "./icons.js";
 
 /** 确保扩展样式表已注入并等待首次加载完成（避免首帧无样式闪烁） */
 export function ensureStyleLoaded() {
@@ -54,7 +57,11 @@ export function el(tag, attrs = {}, children = []) {
 	for (const [k, v] of Object.entries(attrs || {})) {
 		if (v == null || v === false) continue;
 		if (k === "class") node.className = v;
-		else if (k === "style" && typeof v === "object") Object.assign(node.style, v);
+		else if (k === "style" && typeof v === "object") {
+			for (const [sk, sv] of Object.entries(v)) {
+				if (sv != null && sv !== false) node.style[sk] = sv;
+			}
+		} else if (k === "dataset" && typeof v === "object") Object.assign(node.dataset, v);
 		else if (k === "text") node.textContent = String(v);
 		else if (k === "html") node.innerHTML = String(v);
 		else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2).toLowerCase(), v);
@@ -121,8 +128,8 @@ export function showToast(msg, duration = 2000) {
 	}, duration);
 }
 
-/** 弹出模态框，返回关闭函数 */
-export function openModal({ title, subtitle = "", body, footer = null, narrow = false, closable = true, onClose = null }) {
+/** 弹出模态框，返回关闭函数（支持可选暗角场景底图 sceneBg，轻量文字模式自动忽略） */
+export function openModal({ title, subtitle = "", body, footer = null, narrow = false, closable = true, onClose = null, sceneBg = "", extraClass = "" }) {
 	const backdrop = el("div", { class: "fh-modal-backdrop" });
 	const close = () => {
 		backdrop.remove();
@@ -133,33 +140,93 @@ export function openModal({ title, subtitle = "", body, footer = null, narrow = 
 			if (e.target === backdrop) close();
 		});
 	}
-	const headerLeft = el("div", {}, [el("h3", { text: title }), subtitle ? el("div", { class: "fh-muted", text: subtitle }) : null]);
+	const titleNode = typeof title === "string" ? el("h3", { text: title }) : el("h3", {}, [title]);
+	const headerLeft = el("div", { style: { minWidth: "0" } }, [titleNode, subtitle ? el("div", { class: "fh-muted", text: subtitle }) : null]);
 	const header = el("div", { class: "fh-modal-header" }, [headerLeft, closable ? el("button", { class: "fh-btn sm ghost", text: "关闭", onClick: close }) : null]);
 	const bodyWrap = el("div", { class: "fh-modal-body" }, Array.isArray(body) ? body : [body]);
-	const modal = el("div", { class: `fh-modal${narrow ? " narrow" : ""}` }, [header, bodyWrap, footer ? el("div", { class: "fh-modal-footer" }, Array.isArray(footer) ? footer : [footer]) : null]);
+	const modalCls = `fh-modal${narrow ? " narrow" : ""}${extraClass ? ` ${extraClass}` : ""}${sceneBg ? " has-bg" : ""}`;
+	const bgLayer = sceneBg ? el("div", { class: "fh-modal-bg" }, [el("img", { src: sceneBg, alt: "", onError: e => e.currentTarget.parentElement?.remove() })]) : null;
+	const modal = el("div", { class: modalCls }, [bgLayer, header, bodyWrap, footer ? el("div", { class: "fh-modal-footer" }, Array.isArray(footer) ? footer : [footer]) : null]);
 	backdrop.appendChild(modal);
 	getOverlayHost().appendChild(backdrop);
-	return { close, backdrop, bodyWrap };
+	return { close, backdrop, bodyWrap, modal };
 }
 
-/** 渲染武将头像（兼容轻量文字模式，图片 404 时优雅回退首字徽章） */
-export function renderAvatar(charId, labelFallback = "", large = false) {
+const SEAL_BG_BY_GROUP = {
+	wei: "#1c2b3f",
+	shu: "#3b1c1c",
+	wu: "#1a3324",
+	qun: "#2b2338",
+	jin: "#281e3b",
+	shen: "#382a12",
+};
+
+/** 渲染武将/将灵/NPC/副将头像（支持专属原创立绘与零 404 回退，文字模式下呈现势力印章徽章） */
+export function renderAvatar(charId, labelFallback = "", large = false, opts = {}) {
 	const info = getCharInfo(charId);
 	const display = labelFallback || info.name || "?";
-	const wrap = el("div", { class: `fh-avatar-wrap${large ? " lg" : ""}` });
-	const letter = el("span", { text: display.slice(0, 1) });
+	const { spiritId = null, size = "", circle = false, borderColor = "" } = opts || {};
+	const szCls = size ? ` ${size}` : large ? " lg" : "";
+	const sealBg = SEAL_BG_BY_GROUP[info.group] || "#282018";
+	const grpCol = borderColor || GROUP_COLOR[info.group] || "rgba(212,170,96,0.48)";
+	const wrap = el("div", {
+		class: `fh-avatar-wrap${szCls}${circle ? " circle" : ""}`,
+		style: { backgroundColor: sealBg, borderColor: grpCol },
+	});
+	const letter = el("span", { class: "fh-avatar-letter", text: display.replace(/^(?:灵·|OL|SP|TW|界|谋|神|星|手杀)/, "").slice(0, 1) || display.slice(0, 1) });
 	wrap.appendChild(letter);
-	const url = getGeneralAvatarUrl(charId);
-	if (url && !lib?.resourcePacks?.textMode) {
+	const url = getGeneralAvatarUrl(charId, { spiritId });
+	if (url) {
 		const img = document.createElement("img");
 		img.src = url;
 		img.alt = display;
-		img.style.position = "absolute";
-		img.style.inset = "0";
+		img.loading = "lazy";
 		img.onerror = () => img.remove();
 		wrap.appendChild(img);
 	}
 	return wrap;
+}
+
+/** 渲染道具图标框（完整图包显示语义原画，文字模式/未下载时显示统一暗金国风 SVG） */
+export function renderItemIcon(item, size = 44) {
+	const q = QUALITY_META[item?.quality] || QUALITY_META.普通;
+	const box = el("div", {
+		class: `fh-art-thumb q-${q.key || "common"}`,
+		style: { width: `${size}px`, height: `${size}px`, borderColor: q.border, backgroundColor: q.bg },
+	});
+	const svgKey = getItemFallbackIcon(item);
+	box.appendChild(createIcon(svgKey, { size: Math.round(size * 0.52), color: q.color }));
+	const url = getItemArtUrl(item?.id);
+	if (url) {
+		const img = document.createElement("img");
+		img.src = url;
+		img.alt = item?.name || "";
+		img.loading = "lazy";
+		img.onerror = () => img.remove();
+		box.appendChild(img);
+	}
+	return box;
+}
+
+/** 渲染将灵装备图标框（武器/防具/宝物四档品质原画 + SVG 兜底） */
+export function renderEquipIcon(templateId, quality = "common", slot = "weapon", size = 46) {
+	const qm = EQUIP_QUALITY_META[quality] || EQUIP_QUALITY_META.common;
+	const slotSvg = slot === "weapon" ? "bow" : slot === "armor" ? "shield" : "scroll";
+	const box = el("div", {
+		class: `fh-art-thumb eq-${quality}`,
+		style: { width: `${size}px`, height: `${size}px`, borderColor: qm.border, backgroundColor: qm.bg },
+	});
+	box.appendChild(createIcon(slotSvg, { size: Math.round(size * 0.52), color: qm.color }));
+	const url = getEquipArtUrl(templateId);
+	if (url) {
+		const img = document.createElement("img");
+		img.src = url;
+		img.alt = templateId || "";
+		img.loading = "lazy";
+		img.onerror = () => img.remove();
+		box.appendChild(img);
+	}
+	return box;
 }
 
 /** 渲染品质与套装标签 */
@@ -171,38 +238,52 @@ export function renderQualityTag(quality) {
 export function renderSetTag(setId) {
 	if (!setId || !SET_MAP[setId]) return null;
 	const s = SET_MAP[setId];
-	return el("span", { class: "fh-tag", text: s.name, style: { color: s.color, background: "rgba(0,0,0,0.3)", borderColor: s.color } });
+	return el("span", { class: "fh-tag", text: s.name, style: { color: s.color, background: "rgba(0,0,0,0.34)", borderColor: s.color } });
 }
 
-/** 渲染通用道具卡片 */
+/** 渲染通用道具卡片（附带语义原画/SVG 图标框与品质微光） */
 export function renderItemCard(item, { badge = "", footer = null, selected = false, sold = false, dim = false, onClick = null } = {}) {
 	const q = QUALITY_META[item.quality] || QUALITY_META.普通;
 	const card = el(
 		"div",
 		{
-			class: `fh-pick-card${selected ? " selected" : ""}${sold ? " sold" : ""}`,
-			style: { borderColor: selected ? "#fbbf24" : q.border, opacity: dim ? 0.45 : undefined },
+			class: `fh-pick-card fh-item-card q-${q.key || "common"}${selected ? " selected" : ""}${sold ? " sold" : ""}`,
+			style: { borderColor: selected ? "#fbbf24" : q.border, opacity: dim ? 0.5 : undefined },
 			onClick: sold ? null : onClick,
 		},
-		[el("div", { class: "fh-row-between" }, [el("strong", { text: item.name, style: { color: q.color, fontSize: "13px" } }), badge ? el("span", { class: "fh-tag", text: badge, style: { color: "#fde68a" } }) : null]), el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "4px" } }, [el("span", { class: "fh-tag", text: item.type, style: { color: item.type === "主动" ? "#fb923c" : item.type === "消耗" ? "#6ee7b7" : "#93c5fd" } }), renderQualityTag(item.quality), renderSetTag(item.set)]), el("div", { style: { fontSize: "11.5px", lineHeight: "1.5", color: "#e8dcc4", marginTop: "2px" }, text: item.effect }), item.desc ? el("div", { style: { fontSize: "10.5px", color: "#9b8c74", fontStyle: "italic" }, text: `“${item.desc}”` }) : null, footer]
+		[el("div", { class: "fh-row", style: { alignItems: "flex-start", gap: "10px" } }, [renderItemIcon(item, 44), el("div", { style: { flex: "1", minWidth: "0", display: "flex", flexDirection: "column", gap: "4px" } }, [el("div", { class: "fh-row-between", style: { gap: "6px" } }, [el("strong", { text: item.name, style: { color: q.color, fontSize: "13px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }), badge ? el("span", { class: "fh-tag xs", text: badge, style: { color: "#fde68a", flexShrink: "0" } }) : null]), el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "4px" } }, [el("span", { class: "fh-tag xs", text: item.type, style: { color: item.type === "主动" ? "#fb923c" : item.type === "消耗" ? "#6ee7b7" : "#93c5fd" } }), renderQualityTag(item.quality), renderSetTag(item.set)])])]), el("div", { style: { fontSize: "11.5px", lineHeight: "1.52", color: "#e8dcc4", marginTop: "3px" }, text: item.effect }), item.desc ? el("div", { style: { fontSize: "10.5px", color: "#9b8c74", fontStyle: "italic" }, text: `“${item.desc}”` }) : null, footer]
 	);
 	return card;
 }
 
-/** 渲染单张私人牌堆卡牌 */
+const NATURE_CLASS = { fire: "nature-fire", thunder: "nature-thunder", ice: "nature-ice", stab: "nature-stab" };
+
+/** 渲染单张私人牌堆卡牌（完整图包叠加卡牌原画与自然属性色调，文字模式优雅回退） */
 export function renderDeckCard(card, { selected = false, extra = null, onClick = null } = {}) {
 	const sym = SUIT_SYMBOL[card.suit] || "♠";
 	const col = SUIT_COLOR[card.suit] || "#cbd5e1";
 	const rare = isRareCard(card.name);
 	const name = getCardDisplayName(card);
-	const typeLabel = lib?.card?.[card.name]?.type === "equip" ? "装备" : lib?.card?.[card.name]?.type === "trick" ? "锦囊" : lib?.card?.[card.name]?.type === "delay" ? "延时" : "基本";
+	const cType = lib?.card?.[card.name]?.type || "basic";
+	const typeLabel = cType === "equip" ? "装备" : cType === "trick" ? "锦囊" : cType === "delay" ? "延时" : "基本";
+	const natureCls = card.name === "sha" && card.nature && NATURE_CLASS[card.nature] ? ` ${NATURE_CLASS[card.nature]}` : "";
+	const artUrl = getCardArtUrl(card.name);
+	const bgImg = artUrl
+		? el("img", {
+				class: "fh-playcard-art",
+				src: artUrl,
+				alt: name,
+				loading: "lazy",
+				onError: e => e.currentTarget.remove(),
+			})
+		: null;
 	return el(
 		"div",
 		{
-			class: `fh-playcard${selected ? " selected" : ""}${rare ? " rare" : ""}`,
+			class: `fh-playcard type-${cType}${artUrl ? " has-art" : ""}${selected ? " selected" : ""}${rare ? " rare" : ""}${natureCls}`,
 			onClick,
 		},
-		[el("div", { class: "fh-row-between" }, [el("span", { text: `${sym}${numToText(card.number)}`, style: { color: col, fontWeight: "700" } }), el("span", { text: typeLabel, style: { fontSize: "10px", color: rare ? "#7dd3fc" : "#a89b84" } })]), el("div", { text: name, style: { fontWeight: "700", fontSize: "13px", color: rare ? "#e0f2fe" : "#f5ebd6" } }), extra]
+		[bgImg, el("div", { class: "fh-playcard-scrim" }), el("div", { class: "fh-playcard-content" }, [el("div", { class: "fh-row-between", style: { gap: "4px" } }, [el("span", { class: "fh-playcard-suit", text: `${sym}${numToText(card.number)}`, style: { color: col } }), el("span", { class: "fh-playcard-type", text: typeLabel, style: { color: rare ? "#7dd3fc" : "#d6c8ad" } })]), el("div", { class: "fh-playcard-name", text: name, style: { color: rare ? "#e0f2fe" : "#f8efe0" } }), extra ? el("div", { class: "fh-playcard-extra" }, [extra]) : null])]
 	);
 }
 
@@ -225,7 +306,7 @@ export function renderGeneralChip(charId, { selected = false, extra = null, onCl
 }
 
 /** 通用自定义点将搜索弹窗（支持按武将名/技能名/ID 搜索、势力筛选、可选含已禁/仅点将武将、增量分页加载） */
-export function openGeneralPickerModal({ title = "🎯 点将台 · 自定义点将", subtitle = "", owned = [], isInitial = false, selectedId = null, confirmLabel = "确认点选", onPick }) {
+export function openGeneralPickerModal({ title = null, subtitle = "", owned = [], isInitial = false, selectedId = null, confirmLabel = "确认点选", onPick }) {
 	let groupFilter = "all";
 	let query = "";
 	let includeBanned = false;
@@ -367,8 +448,8 @@ export function openGeneralPickerModal({ title = "🎯 点将台 · 自定义点
 	renderList();
 
 	modalRef = openModal({
-		title,
-		subtitle: subtitle || "支持按武将名、技能名或 ID 检索；双击下方确认按钮生效。",
+		title: title || iconText("token", "点将台 · 自定义点将", { size: 17, color: "#fbbf24" }),
+		subtitle: subtitle || "支持按武将名、技能名或 ID 检索；点击下方确认按钮生效。",
 		body: wrap,
 		footer: [el("button", { class: "fh-btn ghost", text: "取消", onClick: () => modalRef.close() }), confirmBtn],
 	});

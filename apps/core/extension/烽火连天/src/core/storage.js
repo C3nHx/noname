@@ -158,8 +158,9 @@ export function getExtConfig(key, fallback) {
 	return val === undefined ? fallback : val;
 }
 
-/** 触发跳过 splash 的干净重载，用于战后彻底清空牌局状态回到探索层 */
+/** 触发跳过 splash 的干净重载（仅在切换模式或极端异常兜底时使用） */
 export function directReload() {
+	localStorage.setItem("show_splash_off", "true");
 	localStorage.setItem(`${lib?.configprefix || "noname_"}directstart`, "true");
 	window.location.reload();
 }

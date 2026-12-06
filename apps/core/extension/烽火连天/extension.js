@@ -42,6 +42,7 @@ const extensionPackage = {
 					return;
 				}
 				game.saveConfig("mode", MODE_NAME);
+				localStorage.setItem("show_splash_off", "true");
 				localStorage.setItem(`${lib.configprefix}directstart`, "true");
 				game.reload();
 			},
@@ -54,6 +55,16 @@ const extensionPackage = {
 		inherit_identity_ban: {
 			name: "将池继承身份场/斗转星移禁将",
 			intro: "开启后自动继承身份模式与斗转星移禁将方案（未单独为烽火连天设置禁将时同样生效）。",
+			init: true,
+		},
+		disable_countdown: {
+			name: "牌局禁用出牌倒计时",
+			intro: "仅在「烽火连天」牌局内生效（不修改其他模式或十周年 UI 持久化配置），方便从容理牌与阅读技能。",
+			init: true,
+		},
+		compact_passive_skills: {
+			name: "自动收纳纯被动烽火技能",
+			intro: "将不需要手动点击的被动宝物/套装/装备/属性技收纳至顶部「技能/宝物」速查面板，保留主将技、将灵招牌技与全部主动技在技能栏（不改变技能触发）。",
 			init: true,
 		},
 		yuewu_all_diff: {

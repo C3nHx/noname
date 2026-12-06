@@ -68,7 +68,7 @@ export const EVENTS = [
 		title: "商队遇劫",
 		desc: "山贼正围攻一支西域商队，车马散落，箱笼中隐约露出珍奇器物。",
 		choices: [
-			{ label: "拔刀相助击退山贼（触发战斗）", effect: { renyi: 22, battle: { label: "护商剿匪", rewardSilver: 95, rewardItem: true } }, hint: "仁义 +22，胜利得 95 碎银与宝物三选一" },
+			{ label: "拔刀相助击退山贼（触发战斗）", effect: { renyi: 22, battle: { label: "护商剿匪", eventBattleKind: "bandit", desc: "劫匪头目披挂【古锭刀】【赤兔】并带词缀【劫掠】；胜出额外获赠商队谢礼消耗品 ×1！", rewardSilver: 95, rewardItem: true } }, hint: "仁义 +22，匪首持神兵，胜得 95 银+宝物+谢礼" },
 			{ label: "趁乱与山贼分赃", effect: { canbao: 22, silver: 100, randomItem: { type: "消耗" } }, hint: "残暴 +22，碎银 +100，随机消耗品 ×1" },
 			{ label: "暗中绕行拾遗", effect: { silver: 40 }, hint: "碎银 +40" },
 		],
@@ -221,7 +221,7 @@ export const EVENTS = [
 		title: "校场演武",
 		desc: "地方太守广邀天下豪杰比武夺彩，胜者可得稀世奇珍。",
 		choices: [
-			{ label: "登台迎战（触发精英切磋）", effect: { battle: { label: "校场演武", elite: true, rewardSilver: 120, rewardItem: true } }, hint: "胜得 120 碎银 + 宝物三选一" },
+			{ label: "登台迎战（触发精英切磋）", effect: { battle: { label: "校场演武", elite: true, eventBattleKind: "arena", desc: "演武擂主自带 2 点护甲、【方天画戟】【仁王盾】与词缀【较艺】；胜出额外获「逐鹿卡牌三选一」！", rewardSilver: 120, rewardItem: true } }, hint: "精英擂台战，胜得 120 银+宝物+逐鹿三选一" },
 			{ label: "场边观摩习武", effect: { cardChoice: "extra", renyi: 5 }, hint: "仁义 +5，军争卡牌三选一" },
 			{ label: "悄然离开", effect: {}, hint: "无事发生" },
 		],

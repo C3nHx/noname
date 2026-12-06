@@ -4,6 +4,7 @@ import { DEPUTY_MAP, CAVALRY_DEPUTIES, ALL_DEPUTIES } from "../data/deputy.js";
 import { EVENTS } from "../data/events.js";
 import { ITEM_MAP } from "../data/items.js";
 import { REALM_MAP } from "../data/realms.js";
+import { SPIRIT_MAP } from "../data/spirits.js";
 import { getCardDisplayName, getCharInfo, getEligibleGeneralPool, isEquipCard, isMountCard, isTrickCard, makeDeckCard, pickOne, pickWeightedItem, randInt, rollCardChoices, rollCardTuple, sampleUnique } from "../core/helpers.js";
 import { addCardToDeck, addDeputy, addGeneral, addLog, addMaxLife, changeAlignment, changeSilver, consumeOne, grantItem, grantRandomPill, healLife, loseLife, pushPrompt, removeCardFromDeck, removeGeneral, rollJiuweihu } from "../core/runState.js";
 import { blacksmithDeleteCard, buyShopCard, buyShopItem, buyShopPickToken, ensureBlacksmithData, ensureCardShopData, ensureItemShopData, ensureRecruitData, ensureTreasureData, forgeCards, persuadeGeneral, pickTreasureItem, recruitByPickToken, recruitBySilver } from "../core/shop.js";
@@ -12,7 +13,9 @@ import { recordStat } from "../core/achievements.js";
 import { getPickTokenCount, isSandboxGrowth } from "../core/spiritGrowth.js";
 import { loadMeta, saveRun } from "../core/storage.js";
 import { previewEnemySummary } from "../battle/controller.js";
-import { el, openGeneralPickerModal, openModal, renderDeckCard, renderGeneralChip, renderItemCard, showToast } from "./components.js";
+import { getRealmBgUrl } from "./art.js";
+import { el, openGeneralPickerModal, openModal, renderAvatar, renderDeckCard, renderGeneralChip, renderItemCard, showToast } from "./components.js";
+import { iconText } from "./icons.js";
 
 /** 串行处理 run.pendingPrompts（主动替换 / 三选一 / 删牌 / 换宝 / 消耗品选目标等） */
 export function processPendingPrompts(run, onDone) {
@@ -536,7 +539,16 @@ export function openBlacksmithModal(run, cell, { onRefresh, onStartBattle }) {
 							text: "⚔ 挑战铁匠（彩蛋）",
 							onClick: () => {
 								m.close();
-								onStartBattle({ kind: "rob", npcType: "blacksmith", r: cell.r, c: cell.c, label: "挑战·隐世铁匠", rewardSilver: 140, rewardItem: true });
+								onStartBattle({
+									kind: "rob",
+									npcType: "blacksmith",
+									r: cell.r,
+									c: cell.c,
+									label: "挑战·隐世铁匠",
+									desc: "彩蛋首领战：铁匠披挂蒲元神兵与重甲，拥有【神铸】【淬火】【震甲】（拆其装备可大幅削弱输出）。胜出：残暴 +10、140 碎银、宝物三选一、直夺 1 把随机【蒲元神兵】+ 装备三选一！",
+									rewardSilver: 140,
+									rewardItem: true,
+								});
 							},
 						})
 					: null,
@@ -596,7 +608,11 @@ export function openBlacksmithModal(run, cell, { onRefresh, onStartBattle }) {
 	}
 	render();
 	onRefresh?.();
-	m = openModal({ title: "铁匠铺", subtitle: `当前碎银：${run.silver} · 价格倍率 ${Math.round(getPriceFactor(run) * 100)}%`, body: wrap });
+	m = openModal({
+		title: el("span", { class: "fh-ico-text", style: { gap: "8px" } }, [renderAvatar("fh_npc_smith", "铁匠", false, { size: "sm", borderColor: "#f59e0b" }), iconText("anvil", "铁匠铺 · 隐世铁匠", { size: 16, color: "#fbbf24" })]),
+		subtitle: `当前碎银：${run.silver} · 价格倍率 ${Math.round(getPriceFactor(run) * 100)}%`,
+		body: wrap,
+	});
 }
 
 /** 2. 卡牌商人弹窗（上 3 高级 + 下 5 普通） */
@@ -616,7 +632,16 @@ export function openCardShopModal(run, cell, { onRefresh, onStartBattle }) {
 							text: "⚔ 挑战商人",
 							onClick: () => {
 								m.close();
-								onStartBattle({ kind: "rob", npcType: "card_shop", r: cell.r, c: cell.c, label: "挑战·卡牌商人", rewardSilver: 130, rewardItem: true });
+								onStartBattle({
+									kind: "rob",
+									npcType: "card_shop",
+									r: cell.r,
+									c: cell.c,
+									label: "挑战·卡牌商人",
+									desc: "彩蛋首领战：商人拥有【货架】【移花】【奇货】，每回合直接从本店未售存货抽牌作战！胜出：残暴 +10、130 碎银、宝物三选一、白嫖 1 张本店未售高级牌 + 黑市三选一！",
+									rewardSilver: 130,
+									rewardItem: true,
+								});
 							},
 						})
 					: null,
@@ -651,7 +676,11 @@ export function openCardShopModal(run, cell, { onRefresh, onStartBattle }) {
 	}
 	render();
 	onRefresh?.();
-	m = openModal({ title: "卡牌商人", subtitle: "购买的卡牌直接加入私人牌堆", body: wrap });
+	m = openModal({
+		title: el("span", { class: "fh-ico-text", style: { gap: "8px" } }, [renderAvatar("fh_npc_merchant", "商贾", false, { size: "sm", borderColor: "#67e8f9" }), iconText("cards", "卡牌商人 · 黑市大商", { size: 16, color: "#67e8f9" })]),
+		subtitle: "购买的卡牌直接加入私人牌堆",
+		body: wrap,
+	});
 }
 
 /** 3. 宝物商人弹窗（上 3 高级 + 下 5 普通含副将） */
@@ -671,7 +700,16 @@ export function openItemShopModal(run, cell, { onRefresh, onStartBattle, onProce
 							text: "⚔ 挑战商人",
 							onClick: () => {
 								m.close();
-								onStartBattle({ kind: "rob", npcType: "item_shop", r: cell.r, c: cell.c, label: "挑战·宝物商人", rewardSilver: 150, rewardItem: true });
+								onStartBattle({
+									kind: "rob",
+									npcType: "item_shop",
+									r: cell.r,
+									c: cell.c,
+									label: "挑战·宝物商人",
+									desc: "彩蛋首领战：商人持有 3 枚【散财】金印与 1~2 件随机镇店秘宝，每击落 1 枚金印战后额外 +25 碎银！胜出：残暴 +10、150 碎银、宝物三选一、白嫖 1 件本店未售宝物！",
+									rewardSilver: 150,
+									rewardItem: true,
+								});
 							},
 						})
 					: null,
@@ -704,7 +742,7 @@ export function openItemShopModal(run, cell, { onRefresh, onStartBattle, onProce
 				});
 				if (slot.kind === "deputy") {
 					const dep = DEPUTY_MAP[slot.deputyId];
-					grid.appendChild(el("div", { class: `fh-pick-card${slot.sold ? " sold" : ""}` }, [el("div", { class: "fh-row-between" }, [el("strong", { text: dep.name, style: { color: "#93c5fd" } }), el("span", { class: "fh-tag", text: "AI副将", style: { color: "#86efac" } })]), el("div", { class: "fh-muted", text: `体力 ${dep.hp} · 可出战 ${dep.uses} 次` }), el("div", { style: { fontSize: "11.5px" }, text: dep.desc }), btn]));
+					grid.appendChild(el("div", { class: `fh-pick-card${slot.sold ? " sold" : ""}` }, [el("div", { class: "fh-row", style: { alignItems: "flex-start", gap: "10px" } }, [renderAvatar(dep.id, dep.name, false, { size: "sm", borderColor: "#60a5fa" }), el("div", { style: { flex: "1", minWidth: "0" } }, [el("div", { class: "fh-row-between", style: { gap: "6px" } }, [el("strong", { text: dep.name, style: { color: "#93c5fd" } }), el("span", { class: "fh-tag xs", text: "AI副将", style: { color: "#86efac", flexShrink: "0" } })]), el("div", { class: "fh-muted", style: { marginTop: "2px" }, text: `体力 ${dep.hp} · 可出战 ${dep.uses} 次` })])]), el("div", { style: { fontSize: "11.5px", color: "#e8dcc4", marginTop: "3px" }, text: dep.desc }), btn]));
 				} else {
 					const it = ITEM_MAP[slot.itemId];
 					if (it) grid.appendChild(renderItemCard(it, { sold: slot.sold, footer: btn }));
@@ -721,7 +759,7 @@ export function openItemShopModal(run, cell, { onRefresh, onStartBattle, onProce
 		wrap.appendChild(el("div", { class: "fh-side-title", style: { marginTop: "8px" }, text: "秘宝专柜（每层限购 1 枚）" }));
 		wrap.appendChild(
 			el("div", { class: "fh-side-card fh-row-between", style: { flexWrap: "wrap", gap: "8px" } }, [
-				el("div", {}, [el("strong", { text: "🎯 点将令 ×1", style: { color: "#facc15" } }), el("div", { class: "fh-muted", text: `可在开局向导或招募台自定义指定任意武将（跨局保存，当前持有 ${getPickTokenCount(metaNow)} 枚）` })]),
+				el("div", {}, [el("strong", { style: { color: "#facc15" } }, [iconText("token", "点将令 ×1", { size: 15, color: "#facc15" })]), el("div", { class: "fh-muted", text: `可在开局向导或招募台自定义指定任意武将（跨局保存，当前持有 ${getPickTokenCount(metaNow)} 枚）` })]),
 				el("button", {
 					class: `fh-btn sm ${data.pickTokenSold ? "ghost" : run.silver >= tokenPrice ? "primary" : "ghost"}`,
 					disabled: !!data.pickTokenSold || run.silver < tokenPrice,
@@ -741,7 +779,7 @@ export function openItemShopModal(run, cell, { onRefresh, onStartBattle, onProce
 	render();
 	onRefresh?.();
 	m = openModal({
-		title: "宝物商人",
+		title: el("span", { class: "fh-ico-text", style: { gap: "8px" } }, [renderAvatar("fh_npc_merchant", "商贾", false, { size: "sm", borderColor: "#fbbf24" }), iconText("vase", "宝物商人 · 黑市大商", { size: 16, color: "#fbbf24" })]),
 		subtitle: "纯碎银交易（仁义降价、残暴涨价）",
 		body: wrap,
 		onClose: () => {
@@ -793,7 +831,15 @@ export function openRecruitModal(run, cell, { onRefresh, onStartBattle, onProces
 					text: "⚔ 武力降伏",
 					onClick: () => {
 						m.close();
-						onStartBattle({ kind: "recruit", recruitCharId: c.id, r: cell.r, c: cell.c, label: `降伏·${getCharInfo(c.id).name}`, rewardSilver: 50 });
+						onStartBattle({
+							kind: "recruit",
+							recruitCharId: c.id,
+							r: cell.r,
+							c: cell.c,
+							label: `降伏·${getCharInfo(c.id).name}`,
+							desc: "以武服人：目标名将披挂护甲与 1 件随机装备，并拥有【试炼】（每回合首受 ≥2 伤害时 -1 并摸 1 牌）。胜出即可免费招入麾下！",
+							rewardSilver: 50,
+						});
 					},
 				}),
 			]);
@@ -841,29 +887,32 @@ export function openRecruitModal(run, cell, { onRefresh, onStartBattle, onProces
 		wrap.appendChild(
 			el("div", { class: "fh-side-card fh-row-between", style: { flexWrap: "wrap", gap: "8px" } }, [
 				el("div", { class: "fh-muted", text: "消耗 1 枚【点将令】从完整武将池中搜索并直接招募指定主将入队（自动跳过已有同名武将）。" }),
-				el("button", {
-					class: `fh-btn sm ${sandboxOn || tokens > 0 ? "primary" : "ghost"}`,
-					text: sandboxOn ? "🎯 自由点将招募" : `🎯 使用点将令 (${tokens})`,
-					disabled: !sandboxOn && tokens <= 0,
-					onClick: () => {
-						openGeneralPickerModal({
-							title: "🎯 招募台 · 点将令定向招募",
-							subtitle: sandboxOn ? "沙盒模式已开启：免费招募任意武将。" : `确认后将消耗 1 枚【点将令】（当前 ${tokens} 枚）并完成本层招募。`,
-							owned: run.generals,
-							isInitial: false,
-							confirmLabel: sandboxOn ? "免费招募" : "消耗1令招募",
-							onPick: gid => {
-								const res = recruitByPickToken(run, cell, gid);
-								showToast(res.msg);
-								if (res.ok) {
-									m.close();
-									onRefresh?.();
-									onProcessPrompts?.();
-								}
-							},
-						});
+				el(
+					"button",
+					{
+						class: `fh-btn sm ${sandboxOn || tokens > 0 ? "primary" : "ghost"}`,
+						disabled: !sandboxOn && tokens <= 0,
+						onClick: () => {
+							openGeneralPickerModal({
+								title: iconText("token", "招募台 · 点将令定向招募", { size: 16, color: "#fbbf24" }),
+								subtitle: sandboxOn ? "沙盒模式已开启：免费招募任意武将。" : `确认后将消耗 1 枚【点将令】（当前 ${tokens} 枚）并完成本层招募。`,
+								owned: run.generals,
+								isInitial: false,
+								confirmLabel: sandboxOn ? "免费招募" : "消耗1令招募",
+								onPick: gid => {
+									const res = recruitByPickToken(run, cell, gid);
+									showToast(res.msg);
+									if (res.ok) {
+										m.close();
+										onRefresh?.();
+										onProcessPrompts?.();
+									}
+								},
+							});
+						},
 					},
-				}),
+					[iconText("token", sandboxOn ? "自由点将招募" : `使用点将令 (${tokens})`, { size: 13, color: sandboxOn || tokens > 0 ? "#1c1306" : "#d4aa60" })]
+				),
 			])
 		);
 	}
@@ -1053,20 +1102,77 @@ export function openBattlePrepModal(run, battle, { onConfirmBattle, onSkipBattle
 	const canSkip = run.skipNextBattle && battle.kind !== "boss";
 	const dep = run.selectedDeputyUid ? run.deputies.find(d => d.uid === run.selectedDeputyUid) : null;
 
+	const sp = SPIRIT_MAP[run.spiritId] || SPIRIT_MAP.none;
+	const mainInfo = getCharInfo(run.selectedGeneral);
+	const renderEnemyCard = (e, { showSkillNotes = false } = {}) =>
+		el("div", { class: "fh-side-card fh-prep-card", style: { borderColor: e.isBoss ? "#f87171" : undefined } }, [
+			el("div", { class: "fh-row", style: { gap: "10px", alignItems: "center" } }, [
+				renderAvatar(e.charId, e.name, false, { borderColor: e.isBoss ? "#f87171" : undefined }),
+				el("div", { style: { flex: "1", minWidth: "0" } }, [
+					el("div", { class: "fh-row-between", style: { gap: "6px", flexWrap: "wrap" } }, [el("strong", { style: { color: e.isBoss ? "#fca5a5" : "#f3ead8", fontSize: "13.5px" } }, [e.isBoss ? iconText("boss", e.name, { size: 13, color: "#f87171" }) : e.name]), el("div", { class: "fh-row", style: { gap: "4px", flexShrink: "0" } }, [el("span", { class: "fh-tag xs", text: `${e.hp} 血`, style: { color: "#f87171" } }), e.startArmor > 0 ? el("span", { class: "fh-tag xs", text: `+${e.startArmor} 甲`, style: { color: "#93c5fd", borderColor: "rgba(96,165,250,0.45)" } }) : null])]),
+					e.startEquips?.length ? el("div", { style: { marginTop: "3px", fontSize: "11.5px", color: "#fcd34d" }, text: `装备：${e.startEquips.map(n => `【${n}】`).join("")}` }) : null,
+					e.shopStockCount != null ? el("div", { style: { marginTop: "2px", fontSize: "11px", color: "#67e8f9" }, text: `货架余牌：${e.shopStockCount} 张（买空可削弱【货架】）` }) : null,
+					e.skillDetails?.length
+						? el(
+								"div",
+								{ class: "fh-row", style: { gap: "4px", flexWrap: "wrap", marginTop: "4px" } },
+								e.skillDetails.map(sd =>
+									el("span", {
+										class: "fh-tag xs",
+										text: sd.name,
+										title: sd.desc ? `【${sd.name}】${sd.desc}` : sd.name,
+										style: { color: "#fde68a", borderColor: "rgba(235,190,108,0.42)", cursor: sd.desc ? "help" : "default" },
+									})
+								)
+							)
+						: el("div", { class: "fh-muted", style: { marginTop: "3px" }, text: "无额外词缀" }),
+				]),
+			]),
+			showSkillNotes && e.skillDetails?.some(sd => sd.desc)
+				? el(
+						"div",
+						{ style: { marginTop: "7px", paddingTop: "6px", borderTop: "1px dashed rgba(212,170,96,0.28)", display: "flex", flexDirection: "column", gap: "3px" } },
+						e.skillDetails
+							.filter(sd => sd.desc)
+							.slice(0, 4)
+							.map(sd => el("div", { style: { fontSize: "11.5px", lineHeight: "1.45", color: "#d8cbb2" }, text: `•【${sd.name}】${sd.desc}` }))
+					)
+				: null,
+		]);
+
+	const isSharedEggTeam = battle.kind === "huarong" && preview.length >= 4;
+	const bossItem = !isSharedEggTeam ? preview.find(e => e.isBoss && e.skillDetails?.some(sd => sd.desc)) : null;
+	const otherItems = bossItem ? preview.filter(e => e !== bossItem) : preview;
+	const sharedSkillNotes = isSharedEggTeam ? (preview[0]?.skillDetails || []).filter(sd => sd.desc) : [];
+	const enemySection = el("div", { class: "fh-prep-stack" }, [
+		bossItem ? renderEnemyCard(bossItem, { showSkillNotes: true }) : null,
+		otherItems.length
+			? el(
+					"div",
+					{ class: "fh-prep-grid" },
+					otherItems.map(e => renderEnemyCard(e, { showSkillNotes: false }))
+				)
+			: null,
+		sharedSkillNotes.length
+			? el(
+					"div",
+					{ class: "fh-side-card", style: { padding: "7px 10px", fontSize: "11.5px", color: "#d8cbb2", borderStyle: "dashed" } },
+					sharedSkillNotes.map(sd => el("div", { style: { lineHeight: "1.45" }, text: `• 全员共享【${sd.name}】：${sd.desc}` }))
+				)
+			: null,
+	]);
+
 	const m = openModal({
-		title: `⚔ 战前备战 · ${battle.label}`,
+		title: iconText("swords", `战前备战 · ${battle.label}`, { size: 17, color: "#fca5a5" }),
 		subtitle: bossFirst ? "⚠ 困难模式首领战：敌方首领将率先行动！" : `我方 0 号位先手 · 所在境域：${realm?.name || ""}`,
+		sceneBg: realm ? getRealmBgUrl(realm.id) : "",
 		body: [
 			battle.desc ? el("div", { class: "fh-side-card", style: { fontSize: "12.5px", color: "#fde68a" }, text: battle.desc }) : null,
-			el("div", { class: "fh-side-title", text: "敌方阵容侦察" }),
-			el(
-				"div",
-				{ class: "fh-card-grid" },
-				preview.map(e => el("div", { class: "fh-side-card", style: { borderColor: e.isBoss ? "#f87171" : undefined } }, [el("div", { class: "fh-row-between" }, [el("strong", { text: `${e.isBoss ? "👑 " : ""}${e.name}`, style: { color: e.isBoss ? "#fca5a5" : "#f3ead8" } }), el("span", { class: "fh-tag", text: `${e.hp} 血`, style: { color: "#f87171" } })]), el("div", { class: "fh-muted", style: { marginTop: "3px" }, text: e.skills.length ? `词缀：${e.skills.join("、")}` : "无额外境域词缀" })]))
-			),
+			el("div", { class: "fh-side-title", text: `敌方阵容侦察（共 ${preview.length} 名）` }),
+			enemySection,
 			el("div", { class: "fh-side-title", text: "我方出战配置" }),
-			el("div", { class: "fh-side-card fh-row-between", style: { flexWrap: "wrap" } }, [
-				el("div", {}, [el("div", { text: `主将：【${getCharInfo(run.selectedGeneral).name}】 · 私人牌堆 ${run.deck.length} 张` }), el("div", { class: "fh-muted", text: dep ? `随行副将：【${dep.name}】（AI托管，剩 ${dep.usesLeft} 次）` : "随行副将：无（防铁索可不带）" }), run.nextBattleBuffs?.length ? el("div", { style: { fontSize: "12px", color: "#86efac", marginTop: "2px" }, text: `已服丹药：${run.nextBattleBuffs.map(id => `【${ITEM_MAP[id]?.name}】`).join(" ")}` }) : null]),
+			el("div", { class: "fh-side-card fh-row-between", style: { flexWrap: "wrap", gap: "10px" } }, [
+				el("div", { class: "fh-row", style: { gap: "10px", alignItems: "center", minWidth: "0", flex: "1" } }, [el("div", { class: "fh-avatar-stack" }, [renderAvatar(run.selectedGeneral, mainInfo.name), sp.id !== "none" ? renderAvatar(sp.avatar, sp.shortName, false, { spiritId: sp.id, size: "xs", circle: true, borderColor: "#fbbf24" }) : null]), dep ? renderAvatar(dep.id, dep.name, false, { size: "sm", borderColor: "#60a5fa" }) : null, el("div", { style: { minWidth: "0" } }, [el("strong", { text: `主将：【${mainInfo.name}】 · 私人牌堆 ${run.deck.length} 张`, style: { color: "#fde68a", fontSize: "13.5px" } }), el("div", { class: "fh-muted", text: `${sp.id === "none" ? "将灵：无" : `将灵：${sp.name}`} ｜ ${dep ? `副将：${dep.name}(剩${dep.usesLeft}战)` : "副将：无（防铁索可不带）"}` }), run.nextBattleBuffs?.length ? el("div", { style: { fontSize: "12px", color: "#86efac", marginTop: "2px" }, text: `已服丹药：${run.nextBattleBuffs.map(id => `【${ITEM_MAP[id]?.name}】`).join(" ")}` }) : null])]),
 				el("div", { class: "fh-row" }, [
 					el("button", {
 						class: "fh-btn sm",

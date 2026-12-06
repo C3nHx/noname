@@ -5,6 +5,7 @@ import { SETS } from "../data/sets.js";
 import { ITEM_MAP, ITEMS } from "../data/items.js";
 import { EXTRA_POOL, MOUNT_POOL, PUYUAN_POOL, STANDARD_POOL, ZHULU_POOL } from "../data/decks.js";
 import { getExtConfig } from "./storage.js";
+import { getPortraitArtUrl } from "../ui/art.js";
 
 export function randInt(min, max) {
 	return Math.floor(Math.random() * (max - min + 1)) + min;
@@ -440,17 +441,9 @@ export function rollItemChoices(run, count = 3, opts = {}) {
 	return chosen;
 }
 
-const NO_AVATAR_IDS = new Set(["wu_wuliuqi", "dc_zhuzhuxia"]);
-
-/** 获取武将头像 URL（复用无名杀自带路径，跳过已知无立绘联动/自定义 NPC，避免无意义 404） */
-export function getGeneralAvatarUrl(charId) {
-	if (!charId || NO_AVATAR_IDS.has(charId) || charId.startsWith("fh_npc_")) return "";
-	try {
-		const url = `${lib.assetURL}image/character/${charId}.jpg`;
-		return url;
-	} catch {
-		return "";
-	}
+/** 获取武将/将灵/NPC/副将头像 URL（支持专属原创立绘并自动校验资源包就绪，零 404） */
+export function getGeneralAvatarUrl(charId, opts = {}) {
+	return getPortraitArtUrl(charId, opts);
 }
 
 export function getItemById(id) {

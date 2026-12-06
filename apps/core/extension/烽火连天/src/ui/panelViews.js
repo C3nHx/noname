@@ -6,10 +6,12 @@ import { REALMS } from "../data/realms.js";
 import { SETS } from "../data/sets.js";
 import { SPIRIT_ATTR_DEFS, SPIRIT_MAP, SPIRIT_QUALITY_MAP } from "../data/spirits.js";
 import { AFFIX_TIER_META, EQUIP_QUALITY_META, formatEquipAffix } from "../data/spiritEquips.js";
-import { getEffectiveProb, getSetStatus } from "../core/helpers.js";
+import { getEffectiveProb, getSetStatus, resolveCharacterId } from "../core/helpers.js";
 import { useConsumable } from "../core/runState.js";
 import { loadMeta, saveRun } from "../core/storage.js";
-import { el, openModal, renderDeckCard, renderGeneralChip, renderItemCard, showToast } from "./components.js";
+import { getRealmBgUrl } from "./art.js";
+import { el, openModal, renderAvatar, renderDeckCard, renderGeneralChip, renderItemCard, showToast } from "./components.js";
+import { iconText } from "./icons.js";
 
 /** 打开背包面板（主动 / 被动 / 消耗品直接使用） */
 export function openBagModal(run, { onRefresh, onTriggerBattle, onProcessPrompts }) {
@@ -288,7 +290,7 @@ export function openRosterModal(run, onRefresh) {
 								render();
 							},
 						},
-						[el("div", { class: "fh-row-between" }, [el("strong", { text: def.name, style: { color: "#93c5fd" } }), el("span", { class: "fh-tag", text: `剩 ${d.usesLeft} 战`, style: { color: "#fde68a" } })]), el("div", { class: "fh-muted", text: `体力 ${def.hp} · ${def.isCavalry ? "骑兵副将" : "常规副将"} · AI托管` }), el("div", { style: { fontSize: "11.5px", color: "#e5d9c3" }, text: def.desc }), sel ? el("span", { class: "fh-tag", text: "下战随行", style: { color: "#86efac", alignSelf: "flex-start" } }) : null]
+						[el("div", { class: "fh-row", style: { alignItems: "flex-start", gap: "10px" } }, [renderAvatar(def.id, def.name), el("div", { style: { flex: "1", minWidth: "0" } }, [el("div", { class: "fh-row-between", style: { gap: "6px" } }, [el("strong", { text: def.name, style: { color: "#93c5fd" } }), el("span", { class: "fh-tag xs", text: `剩 ${d.usesLeft} 战`, style: { color: "#fde68a" } })]), el("div", { class: "fh-muted", style: { marginTop: "2px" }, text: `体力 ${def.hp} · ${def.isCavalry ? "骑兵副将" : "常规副将"} · AI托管` }), sel ? el("span", { class: "fh-tag xs", text: "下战随行", style: { color: "#86efac", marginTop: "4px", display: "inline-block" } }) : null])]), el("div", { style: { fontSize: "11.5px", color: "#e5d9c3", marginTop: "4px" }, text: def.desc })]
 					)
 				);
 			}
@@ -353,7 +355,7 @@ export function openCodexModal() {
 				for (const a of ACHIEVEMENTS.filter(x => x.category === cat)) {
 					const done = meta.unlocked.includes(a.id);
 					const progText = a.target ? `${Math.min(a.target, a.progress(meta))}/${a.target}` : done ? "已达成" : "未达成";
-					grid.appendChild(el("div", { class: "fh-side-card", style: { borderColor: done ? "#fbbf24" : undefined, background: done ? "rgba(251,191,36,0.1)" : undefined } }, [el("div", { class: "fh-row-between" }, [el("strong", { text: `${done ? "★ " : ""}${a.name}`, style: { color: done ? "#fde68a" : "#e5d8be" } }), el("span", { class: "fh-tag", text: progText, style: { color: done ? "#86efac" : "#a8a29e" } })]), el("div", { class: "fh-muted", style: { marginTop: "3px" }, text: a.desc }), a.reward ? el("div", { style: { fontSize: "11px", color: "#f6c94c", marginTop: "3px" }, text: `奖励：${a.reward}` }) : null]));
+					grid.appendChild(el("div", { class: `fh-side-card${done ? " fh-ach-done" : ""}`, style: { borderColor: done ? "#fbbf24" : undefined, background: done ? "rgba(251,191,36,0.1)" : undefined } }, [el("div", { class: "fh-row-between", style: { gap: "6px" } }, [el("strong", { style: { color: done ? "#fde68a" : "#e5d8be" } }, [iconText("trophy", a.name, { size: 14, color: done ? "#fbbf24" : "#78716c" })]), el("span", { class: "fh-tag xs", text: progText, style: { color: done ? "#86efac" : "#a8a29e", flexShrink: "0" } })]), el("div", { class: "fh-muted", style: { marginTop: "4px" }, text: a.desc }), a.reward ? el("div", { style: { fontSize: "11px", color: "#f6c94c", marginTop: "3px" }, text: `奖励：${a.reward}` }) : null]));
 				}
 				wrap.appendChild(grid);
 			}
@@ -390,7 +392,9 @@ export function openCodexModal() {
 			const grid = el("div", { class: "fh-card-grid wide" });
 			for (const r of REALMS) {
 				const met = seen.has(r.id);
-				grid.appendChild(el("div", { class: "fh-side-card", style: { borderColor: r.accent, opacity: met ? 1 : 0.65 } }, [el("div", { class: "fh-row-between" }, [el("strong", { text: `${r.name} · 「${r.plaque}」`, style: { color: "#f7d58b" } }), el("span", { class: "fh-tag", text: `难度:${r.danger}`, style: { color: r.danger.includes("高") ? "#f87171" : "#86efac" } })]), el("div", { class: "fh-muted", text: `首领：${r.boss.name} ${met ? "· 已踏足" : "· 未踏足"}` }), el("div", { style: { fontSize: "11.5px", color: "#e5d9c3", marginTop: "4px" }, text: `低层：${r.lowDesc}` }), el("div", { style: { fontSize: "11.5px", color: "#fca5a5", marginTop: "2px" }, text: `高层：${r.highDesc}` })]));
+				const rBg = getRealmBgUrl(r.id);
+				const bCid = resolveCharacterId(r.boss?.candidates || [], r.boss?.name || "");
+				grid.appendChild(el("div", { class: `fh-side-card fh-realm-card${rBg ? " has-bg" : ""}`, style: { borderColor: r.accent, opacity: met ? 1 : 0.72 } }, [rBg ? el("img", { class: "fh-card-bg-img", src: rBg, alt: "", loading: "lazy", onError: e => e.currentTarget.remove() }) : null, el("div", { class: "fh-card-fg" }, [el("div", { class: "fh-row", style: { gap: "10px", alignItems: "center" } }, [renderAvatar(bCid, r.boss.name, false, { size: "sm", borderColor: r.accent }), el("div", { style: { flex: "1", minWidth: "0" } }, [el("div", { class: "fh-row-between", style: { gap: "6px" } }, [el("strong", { text: `${r.name} · 「${r.plaque}」`, style: { color: "#f7d58b", fontSize: "13.5px" } }), el("span", { class: "fh-tag xs", text: `难度:${r.danger}`, style: { color: r.danger.includes("高") ? "#f87171" : "#86efac", flexShrink: "0" } })]), el("div", { class: "fh-muted", style: { marginTop: "2px" }, text: `首领：${r.boss.name} ${met ? "· 已踏足" : "· 未踏足"}` })])]), el("div", { style: { fontSize: "11.5px", color: "#efe4ce", marginTop: "6px", lineHeight: "1.48" }, text: `低层：${r.lowDesc}` }), el("div", { style: { fontSize: "11.5px", color: "#fca5a5", marginTop: "2px", lineHeight: "1.48" }, text: `高层：${r.highDesc}` })])]));
 			}
 			wrap.appendChild(grid);
 			return;

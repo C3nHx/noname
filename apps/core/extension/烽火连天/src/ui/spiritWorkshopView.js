@@ -3,7 +3,21 @@ import { GRADE_ORDER, SPIRIT_ATTR_DEFS, SPIRIT_ATTR_PRESETS, SPIRIT_GRADE_META, 
 import { AFFIX_TIER_META, EQUIP_QUALITY_META, EQUIP_SLOT_MAP, EQUIP_SLOTS, FORGE_CRIT_THRESHOLD, FORGE_FURNACES, formatEquipAffix, SPIRIT_EQUIP_MAP } from "../data/spiritEquips.js";
 import { adjustSpiritAttr, applySpiritAttrPreset, ascendSpiritStage, canSpiritWearEquip, dismantleSpiritEquip, dismantleUnusedByQuality, ensureGrowth, equipItemOnSpirit, evolveSpiritQuality, exchangePickToken, findEquipOwner, forgeSpiritEquip, getCurrentFurnace, getLevelUpCost, getQualityLevelCap, getQualityTierIndex, getSpentAttrPoints, getSpiritSkillProb, getSpiritSkillText, getSpiritStageBadge, getSpiritState, getTotalAttrPoints, isSandboxGrowth, maxOutAllSpiritsInSandbox, maxOutSpiritInSandbox, PICK_TOKEN_LINGYUN_COST, rebirthSpirit, reforgeEquipAffixes, resetSpiritAttrs, RESOURCE_META, unequipSlotOnSpirit, upgradeSpiritLevel } from "../core/spiritGrowth.js";
 import { loadMeta, saveMeta } from "../core/storage.js";
-import { el, openModal, renderAvatar, showToast } from "./components.js";
+import { resolveFirstArtUrl, SCENE_ART } from "./art.js";
+import { el, openModal, renderAvatar, renderEquipIcon, showToast } from "./components.js";
+import { createIcon, iconText } from "./icons.js";
+
+const RES_SVG_MAP = {
+	lingyun: "sparkle",
+	evoStone: "gem",
+	soulSeal: "soul",
+	rebirthPill: "pill",
+	advRebirthPill: "flame",
+	ironOre: "ore",
+	skySilk: "silk",
+	spiritJade: "jade",
+	pickToken: "token",
+};
 
 const RATING_LABELS = [
 	["dmg", "输出", "#f87171"],
@@ -38,16 +52,16 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 		const sm = EQUIP_SLOT_MAP[eq.slot];
 		const ownerId = findEquipOwner(meta, eq.uid);
 		const ownerName = ownerId ? SPIRIT_MAP[ownerId]?.shortName : "";
+		const isDoubleRed = (eq.affixes || []).length >= 2 && eq.affixes.every(a => a.tier === "red");
 		return el(
 			"div",
 			{
-				class: "fh-ws-equip-card",
+				class: `fh-ws-equip-card eq-${eq.quality}${isDoubleRed ? " fh-double-red" : ""}`,
 				style: { borderColor: qm.border, background: qm.bg, cursor: onClick ? "pointer" : "default" },
 				onClick,
 			},
 			[
-				el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "4px" } }, [el("strong", { text: `${sm?.icon || ""} ${tpl.name}${tpl.estimated ? "*" : ""}`, style: { color: qm.color, fontSize: "13px" } }), el("div", { class: "fh-row", style: { gap: "4px" } }, [el("span", { class: "fh-tag", text: `${qm.label}·${sm?.label || ""}`, style: { color: qm.color, borderColor: qm.border } }), ownerName ? el("span", { class: "fh-tag", text: `穿戴:${ownerName}`, style: { color: "#86efac" } }) : null])]),
-				el("div", { style: { fontSize: "11.5px", color: "#ede2cc", marginTop: "3px" }, text: tpl.desc }),
+				el("div", { class: "fh-row", style: { alignItems: "flex-start", gap: "10px" } }, [renderEquipIcon(eq.templateId, eq.quality, eq.slot, 44), el("div", { style: { flex: "1", minWidth: "0" } }, [el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "4px" } }, [el("strong", { text: `${tpl.name}${tpl.estimated ? "*" : ""}`, style: { color: qm.color, fontSize: "13px" } }), el("div", { class: "fh-row", style: { gap: "4px" } }, [isDoubleRed ? el("span", { class: "fh-tag xs", text: "双红", style: { color: "#fecaca", borderColor: "#f87171", background: "rgba(185,28,28,0.45)" } }) : null, el("span", { class: "fh-tag xs", text: `${qm.label}·${sm?.label || ""}`, style: { color: qm.color, borderColor: qm.border } }), ownerName ? el("span", { class: "fh-tag xs", text: `穿戴:${ownerName}`, style: { color: "#86efac" } }) : null])]), el("div", { style: { fontSize: "11.5px", color: "#ede2cc", marginTop: "3px" }, text: tpl.desc })])]),
 				eq.affixes?.length
 					? el(
 							"div",
@@ -196,7 +210,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 							render();
 						},
 					},
-					[renderAvatar(sp.avatar, sp.shortName), el("div", { style: { flex: "1", minWidth: "0" } }, [el("div", { class: "fh-row-between", style: { gap: "4px" } }, [el("strong", { text: sp.shortName, style: { fontSize: "12.5px", color: selectedId === sp.id ? "#fde68a" : "#f5ebd6", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }), el("span", { class: "fh-tag xs", text: getSpiritStageBadge(sp, st), style: { color: gm.color, borderColor: gm.border } })]), el("div", { class: "fh-muted", style: { fontSize: "10.5px", marginTop: "2px" }, text: `Lv.${st.level}/${sp.maxLevel} · ${qm.label}${eqCnt ? ` · 装${eqCnt}/3` : ""}` })])]
+					[renderAvatar(sp.avatar, sp.shortName, false, { spiritId: sp.id, borderColor: qm.color }), el("div", { style: { flex: "1", minWidth: "0" } }, [el("div", { class: "fh-row-between", style: { gap: "4px" } }, [el("strong", { text: sp.shortName, style: { fontSize: "12.5px", color: selectedId === sp.id ? "#fde68a" : "#f5ebd6", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }), el("span", { class: "fh-tag xs", text: getSpiritStageBadge(sp, st), style: { color: gm.color, borderColor: gm.border } })]), el("div", { class: "fh-muted", style: { fontSize: "10.5px", marginTop: "2px" }, text: `Lv.${st.level}/${sp.maxLevel} · ${qm.label}${eqCnt ? ` · 装${eqCnt}/3` : ""}` })])]
 				);
 			})
 		);
@@ -223,7 +237,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 
 		const head = el("div", { class: "fh-side-card" }, [
 			el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "10px" } }, [
-				el("div", { class: "fh-row", style: { gap: "12px" } }, [renderAvatar(sp.avatar, sp.shortName, true), el("div", {}, [el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [el("strong", { text: sp.name, style: { fontSize: "17px", color: "#fde68a" } }), el("span", { class: "fh-tag", text: `${badge}`, style: { color: gm.color, background: gm.bg, borderColor: gm.border } }), el("span", { class: "fh-tag", text: qm.label, style: { color: qm.color, borderColor: qm.border } }), st.rebirths ? el("span", { class: "fh-tag", text: `转生×${st.rebirths}`, style: { color: "#86efac" } }) : null]), el("div", { class: "fh-muted", style: { marginTop: "4px" }, text: `定位：${sp.role} ｜ 等级：Lv.${st.level} / ${sp.maxLevel}（当前品质上限 Lv.${cap}）` }), el("div", { class: "fh-ws-prog-bar", style: { marginTop: "6px" } }, [el("div", { class: "fh-ws-prog-fill", style: { width: `${Math.round((st.level / Math.max(1, sp.maxLevel)) * 100)}%`, background: qm.color } })])])]),
+				el("div", { class: "fh-row", style: { gap: "12px" } }, [renderAvatar(sp.avatar, sp.shortName, true, { spiritId: sp.id, borderColor: qm.color }), el("div", {}, [el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [el("strong", { text: sp.name, style: { fontSize: "17px", color: "#fde68a" } }), el("span", { class: "fh-tag", text: `${badge}`, style: { color: gm.color, background: gm.bg, borderColor: gm.border } }), el("span", { class: "fh-tag", text: qm.label, style: { color: qm.color, borderColor: qm.border } }), st.rebirths ? el("span", { class: "fh-tag", text: `转生×${st.rebirths}`, style: { color: "#86efac" } }) : null]), el("div", { class: "fh-muted", style: { marginTop: "4px" }, text: `定位：${sp.role} ｜ 等级：Lv.${st.level} / ${sp.maxLevel}（当前品质上限 Lv.${cap}）` }), el("div", { class: "fh-ws-prog-bar", style: { marginTop: "6px" } }, [el("div", { class: "fh-ws-prog-fill", style: { width: `${Math.round((st.level / Math.max(1, sp.maxLevel)) * 100)}%`, background: qm.color } })])])]),
 				el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [
 					sandbox
 						? el("button", {
@@ -366,7 +380,8 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 					const uidVal = st.equipUids?.[sm.key];
 					const eq = uidVal ? growth.equipBag.find(e => e.uid === uidVal) : null;
 					if (!eq) {
-						return el("div", { class: "fh-ws-slot-empty", onClick: () => openPickEquipSubModal(sp.id, sm.key) }, [el("div", { style: { fontSize: "20px" }, text: sm.icon }), el("strong", { text: `点击装备${sm.label}`, style: { fontSize: "12px", color: "#d6c7ab" } })]);
+						const slotIco = sm.key === "weapon" ? "bow" : sm.key === "armor" ? "shield" : "scroll";
+						return el("div", { class: "fh-ws-slot-empty", onClick: () => openPickEquipSubModal(sp.id, sm.key) }, [createIcon(slotIco, { size: 22, color: "#d4aa60" }), el("strong", { text: `点击装备${sm.label}`, style: { fontSize: "12px", color: "#d6c7ab", marginTop: "2px" } })]);
 					}
 					return renderEquipMini(eq, { onClick: () => openPickEquipSubModal(sp.id, sm.key) });
 				})
@@ -639,49 +654,61 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 
 		// 顶部资源栏与模式开关
 		const resBar = el("div", { class: "fh-ws-resbar" }, [
-			...RESOURCE_META.map(rm => el("span", { class: "fh-ws-res-pill", style: { color: rm.color }, text: `${rm.icon}${rm.label} ${growth.resources[rm.key] || 0}` })),
+			...RESOURCE_META.map(rm => el("span", { class: "fh-ws-res-pill", style: { color: rm.color } }, [iconText(RES_SVG_MAP[rm.key] || "sparkle", `${rm.label} ${growth.resources[rm.key] || 0}`, { size: 13, color: rm.color })])),
 			!sandbox
-				? el("button", {
-						class: "fh-btn xs",
-						style: { marginLeft: "auto" },
-						disabled: (growth.resources.lingyun || 0) < PICK_TOKEN_LINGYUN_COST,
-						text: `🎯 兑点将令(${PICK_TOKEN_LINGYUN_COST}灵韵)`,
-						onClick: () => {
-							const r = exchangePickToken(meta);
-							showToast(r.msg);
-							notify();
-							render();
+				? el(
+						"button",
+						{
+							class: "fh-btn xs",
+							style: { marginLeft: "auto" },
+							disabled: (growth.resources.lingyun || 0) < PICK_TOKEN_LINGYUN_COST,
+							onClick: () => {
+								const r = exchangePickToken(meta);
+								showToast(r.msg);
+								notify();
+								render();
+							},
 						},
-					})
+						[iconText("token", `兑点将令(${PICK_TOKEN_LINGYUN_COST}灵韵)`, { size: 12, color: "#fbbf24" })]
+					)
 				: null,
 		]);
 
 		const ctrlBar = el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "8px", marginBottom: "10px" } }, [
 			el("div", { class: "fh-tabs" }, [
-				el("button", {
-					class: `fh-tab${activeTab === "train" ? " active" : ""}`,
-					text: "🐉 将灵培养 (57)",
-					onClick: () => {
-						activeTab = "train";
-						render();
+				el(
+					"button",
+					{
+						class: `fh-tab${activeTab === "train" ? " active" : ""}`,
+						onClick: () => {
+							activeTab = "train";
+							render();
+						},
 					},
-				}),
-				el("button", {
-					class: `fh-tab${activeTab === "attr" ? " active" : ""}`,
-					text: "📊 五维加点",
-					onClick: () => {
-						activeTab = "attr";
-						render();
+					[iconText("spirit", "将灵培养 (57)", { size: 13 })]
+				),
+				el(
+					"button",
+					{
+						class: `fh-tab${activeTab === "attr" ? " active" : ""}`,
+						onClick: () => {
+							activeTab = "attr";
+							render();
+						},
 					},
-				}),
-				el("button", {
-					class: `fh-tab${activeTab === "forge" ? " active" : ""}`,
-					text: `⚒ 锻造室 (${growth.equipBag.length})`,
-					onClick: () => {
-						activeTab = "forge";
-						render();
+					[iconText("radar", "五维加点", { size: 13 })]
+				),
+				el(
+					"button",
+					{
+						class: `fh-tab${activeTab === "forge" ? " active" : ""}`,
+						onClick: () => {
+							activeTab = "forge";
+							render();
+						},
 					},
-				}),
+					[iconText("anvil", `锻造室 (${growth.equipBag.length})`, { size: 13 })]
+				),
 			]),
 			el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [
 				el("button", {
@@ -732,8 +759,9 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 
 	render();
 	openModal({
-		title: "将灵家园 · 养成与锻造室",
+		title: iconText("spirit", "将灵家园 · 养成与锻造室", { size: 18, color: "#fbbf24" }),
 		subtitle: "完整收录 BWIKI 57 个将灵（98 个技能）、五维属性加点与 24 件将灵装备（支持正常通关养成 & 沙盒自由养成）",
+		sceneBg: resolveFirstArtUrl(SCENE_ART.workshop),
 		body: wrap,
 	});
 }

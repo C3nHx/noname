@@ -36,6 +36,21 @@ export function getPrivatePileState() {
 	return _status.fhPrivate || { pile: [], discard: [], owner: null };
 }
 
+/** 清理本场战斗的私人牌堆状态与残留 DOM 节点（用于无刷新返回地图/连战） */
+export function clearPrivatePile() {
+	const st = _status.fhPrivate;
+	if (st) {
+		st.onChange = null;
+		for (const c of [...(st.pile || []), ...(st.discard || [])]) {
+			if (c && typeof c.remove === "function") c.remove();
+		}
+		st.pile = [];
+		st.discard = [];
+		st.owner = null;
+	}
+	_status.fhPrivate = null;
+}
+
 /** 从私人牌堆随机抽取 n 张牌（不足时将私人弃牌堆洗回） */
 export function pullFromPrivatePile(n) {
 	const st = _status.fhPrivate;

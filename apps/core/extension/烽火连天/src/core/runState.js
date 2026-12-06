@@ -616,7 +616,7 @@ export function useConsumable(run, itemId) {
 				triggerBattle: {
 					kind: "huarong",
 					label: "华容战·五虎上将",
-					desc: "严格还原原版：敌方为固定 4 血五虎上将（关羽、张飞、赵云、马超、黄忠），胜利奖励 2 枚随机丹药！",
+					desc: "彩蛋挑战：固定 4 血五虎上将（关羽、张飞、赵云、马超、黄忠）各披历史神兵坐骑并携【五虎】羁绊！胜利固定奖励 2 枚随机丹药 + 额外「五虎军械」装备三选一！",
 					rewardPills: 2,
 					rewardSilver: 80,
 				},
@@ -705,9 +705,57 @@ export function buildBattleReward(run, battle) {
 		notes.push(`成功降伏武将【${getCharInfo(battle.recruitCharId).name}】`);
 	}
 
-	// 挑战商人/铁匠成功统计
+	// 挑战商人/铁匠专属劫掠彩蛋掉落（风险与收益匹配）
+	let extraRobGroup = null;
 	if (battle.kind === "rob") {
 		recordStat("npcRobbed", 1, true, run.difficulty);
+		changeAlignment(run, { canbao: 10 });
+		notes.push("劫掠商铺：残暴 +10");
+		const cell = battle.r != null && battle.c != null ? run.map?.grid?.[battle.r]?.[battle.c] : null;
+		if (battle.npcType === "blacksmith") {
+			const pyCard = addCardToDeck(run, rollCardTuple("puyuan"), { source: "击败·隐世铁匠" });
+			notes.push(`【铁匠彩蛋】缴获蒲元神兵【${getCardDisplayName(pyCard)}】！`);
+			extraRobGroup = { kind: "card", title: "【隐世铁匠私藏】装备三选一", cards: rollCardChoices("equip", 3), picksLeft: run.passives.includes("zhouyu_toukui") ? 2 : 1 };
+		} else if (battle.npcType === "card_shop") {
+			const highUnsold = (cell?.data?.high || []).filter(s => s && !s.sold && s.card);
+			const lowUnsold = (cell?.data?.low || []).filter(s => s && !s.sold && s.card);
+			const pickPool = highUnsold.length ? highUnsold : lowUnsold;
+			if (pickPool.length) {
+				const slot = pickOne(pickPool);
+				slot.sold = true;
+				const lootCard = addCardToDeck(run, [slot.card.suit || "spade", slot.card.number || 7, slot.card.name, slot.card.nature || ""], { source: "击败·卡牌商人" });
+				notes.push(`【货架缴获】白嫖本店未售卡牌【${getCardDisplayName(lootCard)}】！`);
+			} else {
+				changeSilver(run, 100, "卡牌商空架折现");
+				notes.push("【货架缴获】本店已买空，额外搜出碎银 +100！");
+			}
+			extraRobGroup = { kind: "card", title: "【黑市牌阁】高级卡牌三选一", cards: rollCardChoices("rare", 3), picksLeft: run.passives.includes("zhouyu_toukui") ? 2 : 1 };
+		} else if (battle.npcType === "item_shop") {
+			const dropped = Math.min(6, Math.max(0, Number(battle._goldDropped) || 0));
+			if (dropped > 0) {
+				const goldBonus = dropped * 25;
+				changeSilver(run, goldBonus, "【散财】击落金印赏金");
+				notes.push(`【散财赏金】战斗中击落 ${dropped} 枚「金」印，额外碎银 +${goldBonus}！`);
+			}
+			const unsoldItems = [...(cell?.data?.high || []), ...(cell?.data?.low || [])].filter(s => s && !s.sold && s.kind !== "deputy" && s.itemId && ITEM_MAP[s.itemId]);
+			if (unsoldItems.length) {
+				const slot = pickOne(unsoldItems);
+				slot.sold = true;
+				const it = ITEM_MAP[slot.itemId];
+				grantItem(run, it.id, { source: "击败·宝物商人" });
+				notes.push(`【秘宝缴获】白嫖本店未售宝物【${it.name}】！`);
+			} else {
+				changeSilver(run, 120, "宝物商空架折现");
+				notes.push("【秘宝缴获】本店宝物已售罄，额外搜出碎银 +120！");
+			}
+		}
+	}
+	if (battle.eventBattleKind === "bandit") {
+		const gift = pickWeightedItem(run, { type: "消耗" });
+		if (gift) {
+			grantItem(run, gift.id, { source: "护商谢礼" });
+			notes.push(`【商队谢礼】获赠消耗品【${gift.name}】`);
+		}
 	}
 
 	// 【孔明灯】：击败首领后，删 4 张不同花色的牌，随机得 1 件被动道具
@@ -738,6 +786,14 @@ export function buildBattleReward(run, battle) {
 		itemPicked: false,
 		extraGroups: [],
 	};
+
+	if (extraRobGroup) reward.extraGroups.push(extraRobGroup);
+	if (isHuarong) {
+		reward.extraGroups.push({ kind: "card", title: "【华容战·五虎军械】装备三选一", cards: rollCardChoices("equip", 3), picksLeft: maxCardPick });
+	}
+	if (battle.eventBattleKind === "arena") {
+		reward.extraGroups.push({ kind: "card", title: "【演武夺彩】逐鹿卡牌三选一", cards: rollCardChoices("zhulu", 3), picksLeft: maxCardPick });
+	}
 
 	// 发明 4：战后装备三选一
 	if (hasSetTierSafe(run, "faming", 4)) {

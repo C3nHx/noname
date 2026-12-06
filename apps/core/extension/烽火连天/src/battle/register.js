@@ -7,17 +7,24 @@ import { setSkills, setTranslate } from "./setSkills.js";
 import { ITEM_SKILL_BINDINGS, itemSkills, itemTranslate } from "./itemSkills.js";
 import { realmSkills, realmTranslate } from "./realmSkills.js";
 import { spiritSkills, spiritTranslate } from "./spiritSkills.js";
+import { npcSkills, npcTranslate } from "./npcSkills.js";
+import { getCustomCharImg } from "../ui/art.js";
 
-/** 构建副将与 PVE 专属 NPC 武将定义 */
+/** 构建副将与 PVE 专属 NPC 武将定义（附带专属原创立绘 / 本体立绘路径） */
 export function buildCustomCharacters() {
+	const withImg = (id, def) => {
+		const img = getCustomCharImg(id);
+		return img ? { ...def, img } : def;
+	};
 	const pack = {
-		fh_npc_shiba: { sex: "male", group: "qun", hp: 4, maxHp: 4, skills: ["fh_boss_shiba_sk"], isUnseen: true },
-		fh_npc_ding: { sex: "none", group: "qun", hp: 6, maxHp: 6, skills: ["fh_boss_ding"], isUnseen: true },
-		fh_npc_drum: { sex: "none", group: "qun", hp: 4, maxHp: 4, skills: ["fh_boss_drum"], isUnseen: true },
-		fh_npc_maid: { sex: "female", group: "qun", hp: 3, maxHp: 3, skills: ["fh_boss_shibi"], isUnseen: true },
-		fh_npc_guard: { sex: "male", group: "qun", hp: 4, maxHp: 4, skills: ["fh_boss_yulin"], isUnseen: true },
-		fh_npc_smith: { sex: "male", group: "shu", hp: 6, maxHp: 6, skills: ["fh_boss_baquan"], isUnseen: true },
-		fh_npc_merchant: { sex: "male", group: "qun", hp: 6, maxHp: 6, skills: ["fh_boss_yingsi"], isUnseen: true },
+		fh_npc_shiba: withImg("fh_npc_shiba", { sex: "male", group: "qun", hp: 4, maxHp: 4, skills: ["fh_boss_shiba_sk"], isUnseen: true }),
+		fh_npc_ding: withImg("fh_npc_ding", { sex: "none", group: "qun", hp: 6, maxHp: 6, skills: ["fh_boss_ding"], isUnseen: true }),
+		fh_npc_drum: withImg("fh_npc_drum", { sex: "none", group: "qun", hp: 4, maxHp: 4, skills: ["fh_boss_drum"], isUnseen: true }),
+		fh_npc_maid: withImg("fh_npc_maid", { sex: "female", group: "qun", hp: 3, maxHp: 3, skills: ["fh_boss_shibi"], isUnseen: true }),
+		fh_npc_guard: withImg("fh_npc_guard", { sex: "male", group: "qun", hp: 4, maxHp: 4, skills: ["fh_boss_yulin"], isUnseen: true }),
+		fh_npc_smith: withImg("fh_npc_smith", { sex: "male", group: "shu", hp: 6, maxHp: 6, skills: ["fh_npc_zhubing", "fh_npc_cuihuo", "fh_npc_zhenjia"], isUnseen: true }),
+		// 卡牌商人与宝物商人在开战时按 npcType 分别挂载专属技能组与压箱底秘宝
+		fh_npc_merchant: withImg("fh_npc_merchant", { sex: "male", group: "qun", hp: 6, maxHp: 6, skills: [], isUnseen: true }),
 	};
 	const trans = {
 		fh_npc_shiba: "黄天尸魃",
@@ -29,14 +36,14 @@ export function buildCustomCharacters() {
 		fh_npc_merchant: "黑市大商",
 	};
 	for (const dep of ALL_DEPUTIES) {
-		pack[dep.id] = {
+		pack[dep.id] = withImg(dep.id, {
 			sex: dep.sex || "male",
 			group: dep.group || "qun",
 			hp: dep.hp,
 			maxHp: dep.maxHp,
 			skills: dep.skills.slice(),
 			isUnseen: true,
-		};
+		});
 		trans[dep.id] = dep.name;
 	}
 	return { pack, trans };
@@ -50,6 +57,7 @@ export function buildAllSkillsAndTranslate() {
 		...itemSkills,
 		...realmSkills,
 		...spiritSkills,
+		...npcSkills,
 	};
 	const translate = {
 		...privatePileTranslate,
@@ -57,6 +65,7 @@ export function buildAllSkillsAndTranslate() {
 		...itemTranslate,
 		...realmTranslate,
 		...spiritTranslate,
+		...npcTranslate,
 	};
 	for (const item of ITEMS) {
 		const bind = ITEM_SKILL_BINDINGS[item.id];

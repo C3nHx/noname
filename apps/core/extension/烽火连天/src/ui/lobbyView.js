@@ -8,7 +8,9 @@ import { getCharInfo, getEligibleGeneralPool, getSetStatus, sampleUnique } from 
 import { createNewRun } from "../core/runState.js";
 import { consumePickToken, ensureGrowth, getPickTokenCount, getSpentAttrPoints, getSpiritSkillProb, getSpiritStageBadge, getSpiritState, isSandboxGrowth, RESOURCE_META } from "../core/spiritGrowth.js";
 import { clearRun, getExtConfig, loadMeta, loadRun, saveMeta } from "../core/storage.js";
+import { resolveFirstArtUrl, SCENE_ART } from "./art.js";
 import { el, leaveFenghuoViewportMode, openGeneralPickerModal, renderAvatar, renderGeneralChip, showToast } from "./components.js";
+import { iconText } from "./icons.js";
 import { openCodexModal } from "./panelViews.js";
 import { openSpiritWorkshopModal } from "./spiritWorkshopView.js";
 
@@ -38,22 +40,29 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 		};
 
 		root.innerHTML = "";
+		const lobbyBgUrl = resolveFirstArtUrl(SCENE_ART.lobby);
+		if (lobbyBgUrl) {
+			root.appendChild(el("div", { class: "fh-root-bg" }, [el("img", { src: lobbyBgUrl, alt: "", onError: e => e.currentTarget.parentElement?.remove() })]));
+		}
 		const topbar = el("div", { class: "fh-topbar" }, [
-			el("div", { class: "fh-row" }, [el("strong", { text: "🔥 烽火连天 · 瀑雪狂风", style: { color: "#f7d58b", fontSize: "15px", letterSpacing: "2px" } }), el("span", { class: "fh-muted fh-hide-mobile", text: "三国杀十周年（一将成名）DBG + Roguelike PVE 复刻" })]),
+			el("div", { class: "fh-row" }, [el("strong", { style: { color: "#f7d58b", fontSize: "15px", letterSpacing: "2px" } }, [iconText("flame", "烽火连天 · 瀑雪狂风", { size: 17, color: "#fb923c" })]), el("span", { class: "fh-muted fh-hide-mobile", text: "三国杀十周年（一将成名）DBG + Roguelike PVE 复刻" })]),
 			el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [
-				el("button", {
-					class: "fh-btn sm primary",
-					text: "🐉 将灵养成与锻造",
-					onClick: () =>
-						openSpiritWorkshopModal({
-							initialSpiritId: selectedSpirit !== "none" ? selectedSpirit : "caoying",
-							onChanged: sid => {
-								if (sid && view === "setup") selectedSpirit = sid;
-								draw();
-							},
-						}),
-				}),
-				el("button", { class: "fh-btn sm", text: `📖 图鉴 (${meta.unlocked.length})`, onClick: () => openCodexModal() }),
+				el(
+					"button",
+					{
+						class: "fh-btn sm primary",
+						onClick: () =>
+							openSpiritWorkshopModal({
+								initialSpiritId: selectedSpirit !== "none" ? selectedSpirit : "caoying",
+								onChanged: sid => {
+									if (sid && view === "setup") selectedSpirit = sid;
+									draw();
+								},
+							}),
+					},
+					[iconText("spirit", "将灵养成与锻造", { size: 14, color: "#1c1306" })]
+				),
+				el("button", { class: "fh-btn sm", onClick: () => openCodexModal() }, [iconText("book", `图鉴 (${meta.unlocked.length})`, { size: 13, color: "#fde68a" })]),
 				el("button", {
 					class: "fh-btn sm ghost",
 					text: "切换模式",
@@ -69,12 +78,17 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 		const body = el("div", { class: "fh-lobby" });
 
 		if (view === "home") {
+			const heroBg = resolveFirstArtUrl(SCENE_ART.lobby);
 			body.appendChild(
-				el("div", { class: "fh-hero" }, [
-					el("h1", { text: "烽 火 连 天" }),
-					el("p", {
-						text: "蜀汉观阁令史陈寿整理《三国志》手稿时闻香入梦，踏入二十四重主题幻境。构筑私人牌堆、收集 157 件全量道具与 11 大套装、培养 57 位全量将灵与将灵装备，携手 AI 副将击破各层首领！",
-					}),
+				el("div", { class: `fh-hero${heroBg ? " has-bg" : ""}` }, [
+					heroBg ? el("img", { class: "fh-hero-img", src: heroBg, alt: "", onError: e => e.currentTarget.remove() }) : null,
+					el("div", { class: "fh-hero-inner" }, [
+						el("div", { class: "fh-hero-eyebrow", text: "一将成名 · 瀑雪狂风 · DBG ROGUELIKE" }),
+						el("h1", { text: "烽 火 连 天" }),
+						el("p", {
+							text: "蜀汉观阁令史陈寿整理《三国志》手稿时闻香入梦，踏入二十四重主题幻境。构筑私人牌堆、收集 157 件全量道具与 11 大套装、培养 57 位全量将灵与将灵装备，携手 AI 副将击破各层首领！",
+						}),
+					]),
 				])
 			);
 
@@ -120,10 +134,11 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 							const d = DIFFICULTIES[id];
 							const unlocked = isDiffUnlocked(id);
 							const sel = selectedDiff === id;
+							const diffArt = resolveFirstArtUrl(id === "hard" ? SCENE_ART.diffHard : id === "normal" ? SCENE_ART.diffNormal : SCENE_ART.diffEasy);
 							return el(
 								"div",
 								{
-									class: `fh-pick-card${sel ? " selected" : ""}${!unlocked ? " locked" : ""}`,
+									class: `fh-pick-card fh-diff-card diff-${id}${diffArt ? " has-bg" : ""}${sel ? " selected" : ""}${!unlocked ? " locked" : ""}`,
 									onClick: () => {
 										if (!unlocked) {
 											showToast("请先通关上一难度（或在扩展设置中开启全难度解锁）");
@@ -133,7 +148,7 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 										draw();
 									},
 								},
-								[el("div", { class: "fh-row-between" }, [el("strong", { text: `${d.name}（${d.alias}）`, style: { fontSize: "16px", color: id === "hard" ? "#fca5a5" : id === "normal" ? "#7dd3fc" : "#86efac" } }), el("span", { class: "fh-tag", text: `${d.floors} 层地图`, style: { color: "#fde68a" } })]), el("div", { style: { fontSize: "12px", color: "#e5d9c3", lineHeight: "1.6", marginTop: "4px" }, text: d.desc }), el("div", { class: "fh-row-between", style: { marginTop: "6px" } }, [el("span", { class: "fh-muted", text: d.bossFirst ? "⚠ 首领先手" : "我方先手" }), el("span", { class: "fh-muted", text: unlocked ? `已通关 ${meta.wins[id] || 0} 次` : "🔒 未解锁" })])]
+								[diffArt ? el("img", { class: "fh-card-bg-img", src: diffArt, alt: "", onError: e => e.currentTarget.remove() }) : null, el("div", { class: "fh-card-fg" }, [el("div", { class: "fh-row-between" }, [el("strong", { text: `${d.name}（${d.alias}）`, style: { fontSize: "16px", color: id === "hard" ? "#fca5a5" : id === "normal" ? "#7dd3fc" : "#86efac" } }), el("span", { class: "fh-tag", text: `${d.floors} 层地图`, style: { color: "#fde68a" } })]), el("div", { style: { fontSize: "12px", color: "#ede2cc", lineHeight: "1.6", marginTop: "6px" }, text: d.desc }), el("div", { class: "fh-row-between", style: { marginTop: "8px" } }, [el("span", { class: "fh-muted", text: d.bossFirst ? "⚠ 首领先手" : "我方先手" }), el("span", { class: "fh-muted", text: unlocked ? `已通关 ${meta.wins[id] || 0} 次` : "未解锁" })])])]
 							);
 						})
 					),
@@ -153,17 +168,20 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 								draw();
 							},
 						}),
-						el("button", {
-							class: "fh-btn",
-							style: { padding: "10px 22px", fontSize: "14px" },
-							text: `🐉 将灵家园（装备 ${growth.equipBag.length} · 灵韵 ${growth.resources.lingyun}）`,
-							onClick: () => openSpiritWorkshopModal({ onChanged: () => draw() }),
-						}),
+						el(
+							"button",
+							{
+								class: "fh-btn",
+								style: { padding: "10px 22px", fontSize: "14px" },
+								onClick: () => openSpiritWorkshopModal({ onChanged: () => draw() }),
+							},
+							[iconText("spirit", `将灵家园（装备 ${growth.equipBag.length} · 灵韵 ${growth.resources.lingyun} · 点将令 ${getPickTokenCount(meta)}）`, { size: 15, color: "#fbbf24" })]
+						),
 					]),
 				])
 			);
 
-			body.appendChild(el("div", { class: "fh-section" }, [el("h2", { text: "模式特色与规则速览" }), el("div", { class: "fh-card-grid wide" }, [infoCard("🐉 57 全量将灵 & 装备锻造", "同步 BWIKI 全部 57 个将灵（98 技能），支持升级、进化、SA/SS/SSA 升阶解锁二技能、转生、五维加点（含 4500 预设）与 24 件装备洗练双红。"), infoCard("🂠 私人牌堆（烽火）", "玩家摸牌全部从私人牌堆随机抽取，弃牌回收至私人弃牌堆循环；可通过商人、铁匠、宝箱与消耗品增删复制锻造。"), infoCard("🗺 迷雾网格与五大建筑", "每层必刷铁匠铺、卡牌商、宝物商、招募台与宝物台，支持打劫挑战；点击/悬停顶部锦旗查看本层剩余未探信息。"), infoCard("⚖ 仁义 / 残暴双倾向", "仁义降价、残暴提价但增高阶宝物率；任一数值满 100 下层必进专属【仁义境】或【残暴境】。"), infoCard("💎 157 道具 & 11 套装", "完整收录 BWIKI 22 主动 + 95 被动 + 40 消耗道具与含「瀑雪狂风」在内的 11 大套装；替换部件不掉套装计数。"), infoCard("🛡 AI 副将 & 反拖延", "副将固定 AI 托管（含三大骑兵副将）；超过 10 轮触发【兵尽】，公共牌堆洗牌超过 10 次判负。")])]));
+			body.appendChild(el("div", { class: "fh-section" }, [el("h2", { text: "模式特色与规则速览" }), el("div", { class: "fh-card-grid wide" }, [infoCard("spirit", "#fbbf24", "57 全量将灵 & 装备锻造", "同步 BWIKI 全部 57 个将灵（98 技能），支持升级、进化、SA/SS/SSA 升阶解锁二技能、转生、五维加点（含 4500 预设）与 24 件装备洗练双红。"), infoCard("cards", "#7dd3fc", "私人牌堆（烽火）", "玩家摸牌全部从私人牌堆随机抽取，弃牌回收至私人弃牌堆循环；可通过商人、铁匠、宝箱与消耗品增删复制锻造。"), infoCard("flag", "#fca5a5", "迷雾网格与五大建筑", "每层必刷铁匠铺、卡牌商、宝物商、招募台与宝物台，支持打劫挑战；点击/悬停顶部锦旗查看本层剩余未探信息。"), infoCard("balance", "#6ee7b7", "仁义 / 残暴双倾向", "仁义降价、残暴提价但增高阶宝物率；任一数值满 100 下层必进专属【仁义境】或【残暴境】。"), infoCard("gem", "#f59e0b", "157 道具 & 11 套装", "完整收录 BWIKI 22 主动 + 95 被动 + 40 消耗道具与含「瀑雪狂风」在内的 11 大套装；替换部件不掉套装计数。"), infoCard("shield", "#c4b5fd", "AI 副将 & 点将令", "副将固定 AI 托管（含三大骑兵副将）；内置【点将令】支持开局与招募台定向点将；超过 10 轮触发【兵尽】。")])]));
 		} else {
 			// 开局向导：过滤 57 将灵 + 无将灵
 			const filteredSpirits = SPIRITS.filter(sp => {
@@ -270,7 +288,7 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 										draw();
 									},
 								},
-								[el("div", { class: "fh-row" }, [renderAvatar(sp.avatar, sp.shortName || sp.name.replace("灵·", "")), el("div", { style: { minWidth: "0", flex: "1" } }, [el("div", { class: "fh-row-between", style: { gap: "4px" } }, [el("strong", { text: sp.name, style: { fontSize: "13px" } }), el("span", { class: "fh-tag xs", text: isNone ? "C·纯净" : getSpiritStageBadge(sp, st), style: { color: gm.color, borderColor: gm.border } })]), el("div", { class: "fh-muted", style: { fontSize: "10.5px", marginTop: "2px" }, text: isNone ? "开局+40碎银" : `Lv.${st.level} ${qm.label} · 技1:${p1}%${sp.sk2 ? (st.stage >= 1 ? ` · 已解「${sp.sk2Name}」` : ` · 锁「${sp.sk2Name}」`) : ""}` })])]), el("div", { class: "fh-clamp-2", style: { fontSize: "11px", color: "#dfd3bc", lineHeight: "1.4" }, text: isNone ? sp.desc : `${sp.sk1Name}：${sp.sk1?.tiers?.[st.quality] || sp.desc}` }), !isNone && (eqCnt > 0 || attrCnt > 0) ? el("div", { style: { fontSize: "10.5px", color: "#86efac" }, text: `已加点 ${attrCnt} · 已穿装备 ${eqCnt}/3` }) : null]
+								[el("div", { class: "fh-row" }, [renderAvatar(sp.avatar, sp.shortName || sp.name.replace("灵·", ""), false, { spiritId: sp.id, borderColor: qm?.color }), el("div", { style: { minWidth: "0", flex: "1" } }, [el("div", { class: "fh-row-between", style: { gap: "4px" } }, [el("strong", { text: sp.name, style: { fontSize: "13px" } }), el("span", { class: "fh-tag xs", text: isNone ? "C·纯净" : getSpiritStageBadge(sp, st), style: { color: gm.color, borderColor: gm.border } })]), el("div", { class: "fh-muted", style: { fontSize: "10.5px", marginTop: "2px" }, text: isNone ? "开局+40碎银" : `Lv.${st.level} ${qm.label} · 技1:${p1}%${sp.sk2 ? (st.stage >= 1 ? ` · 已解「${sp.sk2Name}」` : ` · 锁「${sp.sk2Name}」`) : ""}` })])]), el("div", { class: "fh-clamp-2", style: { fontSize: "11px", color: "#dfd3bc", lineHeight: "1.4" }, text: isNone ? sp.desc : `${sp.sk1Name}：${sp.sk1?.tiers?.[st.quality] || sp.desc}` }), !isNone && (eqCnt > 0 || attrCnt > 0) ? el("div", { style: { fontSize: "10.5px", color: "#86efac" }, text: `已加点 ${attrCnt} · 已穿装备 ${eqCnt}/3` }) : null]
 							);
 						})
 					),
@@ -287,30 +305,33 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 					el("h2", {}, [
 						el("span", { text: "② 选择初始主将（继承禁将 · 随机 8 选 1 或 点将令）" }),
 						el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [
-							el("button", {
-								class: `fh-btn sm ${sandboxOn || pickTokens > 0 ? "primary" : "ghost"}`,
-								text: sandboxOn ? "🎯 自由点将（沙盒）" : `🎯 点将（余 ${pickTokens} 令）`,
-								title: sandboxOn ? "沙盒模式下点将免消耗" : "消耗 1 枚【点将令】自定义指定初始主将（点击启程时扣除；击杀首领/通关/宝物商人/400灵韵兑换可获得）",
-								onClick: () => {
-									if (!sandboxOn && pickTokens <= 0) {
-										showToast("【点将令】不足！可在「将灵家园」用 400 灵韵兑换，或在局内击杀首领/宝物商人获取。", 2800);
-										return;
-									}
-									openGeneralPickerModal({
-										title: "🎯 开局点将台 · 指定初始主将",
-										subtitle: sandboxOn ? "沙盒自由养成已开启：本次点将免消耗。" : `当前持有【点将令】${pickTokens} 枚 · 选定后仅在点击「启程入梦」时扣除 1 枚，反悔可切回随机候选。`,
-										isInitial: true,
-										selectedId: customPickedGeneral || selectedGeneral,
-										confirmLabel: sandboxOn ? "免费点选" : "点选(启程扣1令)",
-										onPick: gid => {
-											customPickedGeneral = gid;
-											selectedGeneral = gid;
-											showToast(candidateGenerals.includes(gid) ? `【${getCharInfo(gid).name}】已在随机候选中，无需消耗点将令！` : sandboxOn ? `已点选【${getCharInfo(gid).name}】（沙盒免消耗）` : `已暂选【${getCharInfo(gid).name}】，启程时将消耗 1 枚【点将令】`);
-											draw();
-										},
-									});
+							el(
+								"button",
+								{
+									class: `fh-btn sm ${sandboxOn || pickTokens > 0 ? "primary" : "ghost"}`,
+									title: sandboxOn ? "沙盒模式下点将免消耗" : "消耗 1 枚【点将令】自定义指定初始主将（点击启程时扣除；击杀首领/通关/宝物商人/400灵韵兑换可获得）",
+									onClick: () => {
+										if (!sandboxOn && pickTokens <= 0) {
+											showToast("【点将令】不足！可在「将灵家园」用 400 灵韵兑换，或在局内击杀首领/宝物商人获取。", 2800);
+											return;
+										}
+										openGeneralPickerModal({
+											title: iconText("token", "开局点将台 · 指定初始主将", { size: 16, color: "#fbbf24" }),
+											subtitle: sandboxOn ? "沙盒自由养成已开启：本次点将免消耗。" : `当前持有【点将令】${pickTokens} 枚 · 选定后仅在点击「启程入梦」时扣除 1 枚，反悔可切回随机候选。`,
+											isInitial: true,
+											selectedId: customPickedGeneral || selectedGeneral,
+											confirmLabel: sandboxOn ? "免费点选" : "点选(启程扣1令)",
+											onPick: gid => {
+												customPickedGeneral = gid;
+												selectedGeneral = gid;
+												showToast(candidateGenerals.includes(gid) ? `【${getCharInfo(gid).name}】已在随机候选中，无需消耗点将令！` : sandboxOn ? `已点选【${getCharInfo(gid).name}】（沙盒免消耗）` : `已暂选【${getCharInfo(gid).name}】，启程时将消耗 1 枚【点将令】`);
+												draw();
+											},
+										});
+									},
 								},
-							}),
+								[iconText("token", sandboxOn ? "自由点将（沙盒）" : `点将（余 ${pickTokens} 令）`, { size: 14, color: sandboxOn || pickTokens > 0 ? "#1c1306" : "#d4aa60" })]
+							),
 							el("button", {
 								class: "fh-btn sm",
 								text: `重随候选 (${rerollsLeft})`,
@@ -401,8 +422,8 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 	draw();
 }
 
-function infoCard(title, desc) {
-	return el("div", { class: "fh-side-card" }, [el("strong", { text: title, style: { color: "#f6c94c", fontSize: "13px" } }), el("div", { class: "fh-muted", style: { marginTop: "4px", lineHeight: "1.55" }, text: desc })]);
+function infoCard(icon, color, title, desc) {
+	return el("div", { class: "fh-side-card fh-info-card" }, [el("strong", { style: { color: "#f6c94c", fontSize: "13px" } }, [iconText(icon, title, { size: 15, color })]), el("div", { class: "fh-muted", style: { marginTop: "5px", lineHeight: "1.58" }, text: desc })]);
 }
 
 /** 渲染单局通关 / 失败总结页面（含将灵养成资源结算奖励） */
