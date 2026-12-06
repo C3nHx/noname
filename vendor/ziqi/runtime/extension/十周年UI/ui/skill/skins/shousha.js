@@ -179,6 +179,15 @@ export function createShoushaSkillPlugin(lib, game, ui, get, ai, _status, app) {
 				return this;
 			},
 
+			// 拆分前景文字与描边节点，避免高版本 Chromium 将父级 background-clip: text 裁剪到粗描边上
+			appendSkillLabel(node, label) {
+				const text = document.createElement("span");
+				text.className = "skillitem-text";
+				text.textContent = label;
+				node.appendChild(text);
+				ui.create.div(".skillitem-child", node, label);
+			},
+
 			addCachedGSkills(eSkills) {
 				if (!this._cachedGSkills?.length) return this;
 				this._cachedGSkills.forEach(skillId => {
@@ -192,7 +201,7 @@ export function createShoushaSkillPlugin(lib, game, ui, get, ai, _status, app) {
 
 					const skillName = get.translation(skillId).slice(0, 2);
 					const cls = info.limited ? ".xiandingji" : ".skillitem";
-					const node = ui.create.div(cls, this.node.enable, skillName);
+					const node = ui.create.div(cls, this.node.enable, "");
 					node.dataset.id = skillId;
 					node.dataset.gskill = "true";
 
@@ -202,7 +211,7 @@ export function createShoushaSkillPlugin(lib, game, ui, get, ai, _status, app) {
 					}
 					if (game.me && get.is.locked(skillId, game.me)) node.classList.add("locked");
 
-					ui.create.div(".skillitem-child", node, skillName);
+					this.appendSkillLabel(node, skillName);
 
 					node.addEventListener(lib.config.touchscreen ? "touchend" : "click", () => {
 						if (lib.config["extension_十周年UI_bettersound"]) {
@@ -276,12 +285,10 @@ export function createShoushaSkillPlugin(lib, game, ui, get, ai, _status, app) {
 			addSkillLocksAndButtons(node, skillId) {
 				const player = game.me;
 
-				// 失效锁
+				// 失效锁（银色前景文字由 CSS .shixiao > .skillitem-text 控制）
 				if (this.skshixiaoSkillBlocker?.includes(skillId)) {
 					node.classList.add("shixiao");
 					ui.create.div(".suo1.fengyinsuo", node, "");
-					node.style["-webkit-text-fill-color"] = "silver";
-					node.style["-webkit-text-stroke"] = "0.8px rgba(0,0,0,0.55)";
 				}
 
 				// 转换技
@@ -377,12 +384,12 @@ export function createShoushaSkillPlugin(lib, game, ui, get, ai, _status, app) {
 						const matched = classRules.find(r => item.id.includes(r.key));
 						const cls = matched?.cls || ".skillitem";
 
-						node = ui.create.div(cls, this.node.enable, name);
+						node = ui.create.div(cls, this.node.enable, "");
 						const remaining = this.getSkillRemainingCount(item.id, game.me);
 						if (remaining !== null) this.addSkillNumber(node, remaining);
 
 						this.addSkillLocksAndButtons(node, item.id);
-						ui.create.div(".skillitem-child", node, name);
+						this.appendSkillLabel(node, name);
 						node.dataset.id = item.id;
 
 						node.addEventListener("click", () => {
@@ -402,13 +409,13 @@ export function createShoushaSkillPlugin(lib, game, ui, get, ai, _status, app) {
 					if (eSkills?.includes(item.id)) return;
 
 					const skillName = get.translation(item.name).slice(0, 2);
-					node = ui.create.div(".skillitem", this.node.trigger, skillName);
+					node = ui.create.div(".skillitem", this.node.trigger, "");
 					this.addSkillLocksAndButtons(node, item.id);
 
 					const remaining = this.getSkillRemainingCount(item.id, game.me);
 					if (remaining !== null) this.addSkillNumber(node, remaining);
 
-					ui.create.div(".skillitem-child", node, skillName);
+					this.appendSkillLabel(node, skillName);
 					node.dataset.id = item.id;
 
 					// 添加悬浮提示

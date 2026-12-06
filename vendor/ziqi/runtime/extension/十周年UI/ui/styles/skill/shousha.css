@@ -59,16 +59,28 @@
 /* 被动技描边 */
 .skill-control > .trigger > * .skillitem-child {
 	position: absolute;
+	inset: 0;
+	width: auto;
+	height: auto;
 	-webkit-text-stroke: 4.3px #102030;
+	color: #102030;
+	-webkit-text-fill-color: #102030;
 	opacity: 0.5;
-	z-index: -1;
+	z-index: 0;
+	pointer-events: none;
 }
 
 .skill-control > .enable > * .skillitem-child {
 	position: absolute;
+	inset: 0;
+	width: auto;
+	height: auto;
 	-webkit-text-stroke: 4.3px rgba(2, 3, 2);
+	color: rgba(2, 3, 2);
+	-webkit-text-fill-color: rgba(2, 3, 2);
 	opacity: 0.35;
-	z-index: -1;
+	z-index: 0;
+	pointer-events: none;
 }
 
 /* 被动技 */
@@ -76,31 +88,65 @@
 	margin: -6px 2px;
 	font-family: "HYZLSJ";
 	text-align: center;
-	-webkit-text-stroke: 0px rgba(38, 37, 34, 0.5);
+	-webkit-text-stroke: 0;
 	text-shadow: none;
-	background-image: linear-gradient(180deg, #f0d775 30%, #ab8c31 57%, #b0a04d 67%);
+	background-image: none;
+	-webkit-background-clip: border-box;
+	background-clip: border-box;
+	color: #f0d775;
+	-webkit-text-fill-color: currentColor;
 	font-weight: lighter;
-	-webkit-background-clip: text;
-	-webkit-text-fill-color: transparent;
 	white-space: nowrap;
 	font-size: 22px;
 	width: auto;
+	z-index: 1;
 }
 
 /* 主动技 */
 .skill-control > .enable > * {
 	background-size: 100% 100%;
-	background-image: linear-gradient(180deg, #f0d775 30%, #ab8c31 57%, #b0a04d 67%);
-	-webkit-text-stroke: 0.1px #3e362a;
+	background-image: none;
+	-webkit-background-clip: border-box;
+	background-clip: border-box;
+	-webkit-text-stroke: 0;
 	text-shadow: none;
-	-webkit-background-clip: text;
-	-webkit-text-fill-color: transparent;
+	color: #f0d775;
+	-webkit-text-fill-color: currentColor;
 	position: relative;
 	font-size: 22px;
 	white-space: nowrap;
 	margin: 1px 9px;
 	margin-top: 3px;
-	index: 4;
+	z-index: 4;
+}
+
+/* 技能前景渐变文字层（与 .skillitem-child 描边层分离） */
+.skill-control > .trigger > div > .skillitem-text,
+.skill-control > .enable > * > .skillitem-text {
+	position: relative;
+	z-index: 1;
+	display: inline-block;
+	padding: 0 2px;
+	margin: 0 -2px;
+	background-image: linear-gradient(180deg, #f0d775 30%, #ab8c31 57%, #b0a04d 67%);
+	-webkit-background-clip: text;
+	background-clip: text;
+	-webkit-text-fill-color: transparent;
+	color: transparent;
+	-webkit-text-stroke: 0;
+	text-shadow: none;
+	pointer-events: none;
+}
+
+/* 失效技能银色文字 */
+.skill-control > .trigger > .shixiao > .skillitem-text,
+.skill-control > .enable > .shixiao > .skillitem-text {
+	background-image: none;
+	-webkit-background-clip: border-box;
+	background-clip: border-box;
+	-webkit-text-fill-color: silver;
+	color: silver;
+	-webkit-text-stroke: 0.8px rgba(0, 0, 0, 0.55);
 }
 
 /* 主动技按钮背景 */
@@ -424,14 +470,18 @@
 	top: 5px;
 	font-family: "HYZLSJ";
 	text-align: center;
-	-webkit-text-stroke: 0px rgba(38, 37, 34, 0.5);
+	-webkit-text-stroke: 0;
 	text-shadow: none;
 	background-image: linear-gradient(180deg, #f0d775 30%, #ab8c31 57%, #b0a04d 67%);
 	font-weight: bold;
 	-webkit-background-clip: text;
+	background-clip: text;
 	-webkit-text-fill-color: transparent;
+	color: transparent;
 	white-space: nowrap;
 	position: absolute;
+	z-index: 3;
+	pointer-events: none;
 }
 
 .skill-control > .trigger > .skillitem > .numText,
@@ -441,14 +491,18 @@
 	top: 5px;
 	font-family: "HYZLSJ";
 	text-align: center;
-	-webkit-text-stroke: 0px rgba(38, 37, 34, 0.5);
+	-webkit-text-stroke: 0;
 	text-shadow: none;
 	background-image: linear-gradient(180deg, #f0d775 30%, #ab8c31 57%, #b0a04d 67%);
 	font-weight: bold;
 	-webkit-background-clip: text;
+	background-clip: text;
 	-webkit-text-fill-color: transparent;
+	color: transparent;
 	white-space: nowrap;
 	position: absolute;
+	z-index: 3;
+	pointer-events: none;
 }
 
 .skill-control > .enable > .skillitem > .numText-child,
@@ -460,32 +514,38 @@
 	font-family: "HYZLSJ";
 	text-align: center;
 	-webkit-text-stroke: 2.7px #102030;
+	color: #102030;
+	-webkit-text-fill-color: #102030;
+	-webkit-background-clip: border-box;
+	background-clip: border-box;
 	opacity: 0.5;
-	z-index: -1;
+	z-index: 2;
 	text-shadow: none;
 	font-weight: bold;
-	-webkit-background-clip: text;
-	-webkit-text-fill-color: transparent;
 	white-space: nowrap;
 	position: absolute;
+	pointer-events: none;
 }
 
 .skill-control > .trigger > .skillitem > .numText-child,
 .skill-control > .trigger > .skillitemxianding > .numText-child {
 	font-size: 16px;
-	right: 3px;
+	right: -9px;
 	top: 5px;
 	font-family: "HYZLSJ";
 	text-align: center;
 	-webkit-text-stroke: 2.7px #102030;
+	color: #102030;
+	-webkit-text-fill-color: #102030;
+	-webkit-background-clip: border-box;
+	background-clip: border-box;
 	opacity: 0.5;
-	z-index: -1;
+	z-index: 2;
 	text-shadow: none;
 	font-weight: bold;
-	-webkit-background-clip: text;
-	-webkit-text-fill-color: transparent;
 	white-space: nowrap;
 	position: absolute;
+	pointer-events: none;
 }
 
 /* 封印锁样式 */
@@ -551,46 +611,90 @@
 
 .skill-controlzuoshou > .trigger > * .skillitem-child {
 	position: absolute;
+	inset: 0;
+	width: auto;
+	height: auto;
 	-webkit-text-stroke: 4.3px #102030;
+	color: #102030;
+	-webkit-text-fill-color: #102030;
 	opacity: 0.5;
-	z-index: -1;
+	z-index: 0;
+	pointer-events: none;
 }
 
 .skill-controlzuoshou > .enable > * .skillitem-child {
 	position: absolute;
+	inset: 0;
+	width: auto;
+	height: auto;
 	-webkit-text-stroke: 4.3px rgba(2, 3, 2);
+	color: rgba(2, 3, 2);
+	-webkit-text-fill-color: rgba(2, 3, 2);
 	opacity: 0.35;
-	z-index: -1;
+	z-index: 0;
+	pointer-events: none;
 }
 
 .skill-controlzuoshou > .trigger > div {
 	margin: -6px 2px;
 	font-family: "HYZLSJ";
 	text-align: center;
-	-webkit-text-stroke: 0px rgba(38, 37, 34, 0.5);
+	-webkit-text-stroke: 0;
 	text-shadow: none;
-	background-image: linear-gradient(180deg, #f0d775 30%, #ab8c31 57%, #b0a04d 67%);
+	background-image: none;
+	-webkit-background-clip: border-box;
+	background-clip: border-box;
+	color: #f0d775;
+	-webkit-text-fill-color: currentColor;
 	font-weight: lighter;
-	-webkit-background-clip: text;
-	-webkit-text-fill-color: transparent;
 	white-space: nowrap;
 	font-size: 22px;
 	width: auto;
+	z-index: 1;
 }
 
 .skill-controlzuoshou > .enable > * {
 	background-size: 100% 100%;
-	background-image: linear-gradient(180deg, #f0d775 30%, #ab8c31 57%, #b0a04d 67%);
-	-webkit-text-stroke: 0.5px #3e362a;
+	background-image: none;
+	-webkit-background-clip: border-box;
+	background-clip: border-box;
+	-webkit-text-stroke: 0;
 	text-shadow: none;
-	-webkit-background-clip: text;
-	-webkit-text-fill-color: transparent;
+	color: #f0d775;
+	-webkit-text-fill-color: currentColor;
 	position: relative;
 	font-size: 22px;
 	white-space: nowrap;
 	margin: 1px 9px;
 	margin-top: 3px;
-	index: 4;
+	z-index: 4;
+}
+
+.skill-controlzuoshou > .trigger > div > .skillitem-text,
+.skill-controlzuoshou > .enable > * > .skillitem-text {
+	position: relative;
+	z-index: 1;
+	display: inline-block;
+	padding: 0 2px;
+	margin: 0 -2px;
+	background-image: linear-gradient(180deg, #f0d775 30%, #ab8c31 57%, #b0a04d 67%);
+	-webkit-background-clip: text;
+	background-clip: text;
+	-webkit-text-fill-color: transparent;
+	color: transparent;
+	-webkit-text-stroke: 0;
+	text-shadow: none;
+	pointer-events: none;
+}
+
+.skill-controlzuoshou > .trigger > .shixiao > .skillitem-text,
+.skill-controlzuoshou > .enable > .shixiao > .skillitem-text {
+	background-image: none;
+	-webkit-background-clip: border-box;
+	background-clip: border-box;
+	-webkit-text-fill-color: silver;
+	color: silver;
+	-webkit-text-stroke: 0.8px rgba(0, 0, 0, 0.55);
 }
 
 /* 左手布局按钮背景 */
@@ -690,14 +794,18 @@
 	top: 5px;
 	font-family: "HYZLSJ";
 	text-align: center;
-	-webkit-text-stroke: 0px rgba(38, 37, 34, 0.5);
+	-webkit-text-stroke: 0;
 	text-shadow: none;
 	background-image: linear-gradient(180deg, #f0d775 30%, #ab8c31 57%, #b0a04d 67%);
 	font-weight: bold;
 	-webkit-background-clip: text;
+	background-clip: text;
 	-webkit-text-fill-color: transparent;
+	color: transparent;
 	white-space: nowrap;
 	position: absolute;
+	z-index: 3;
+	pointer-events: none;
 }
 
 .skill-controlzuoshou > .trigger > .skillitem > .numText,
@@ -707,14 +815,18 @@
 	top: 5px;
 	font-family: "HYZLSJ";
 	text-align: center;
-	-webkit-text-stroke: 0px rgba(38, 37, 34, 0.5);
+	-webkit-text-stroke: 0;
 	text-shadow: none;
 	background-image: linear-gradient(180deg, #f0d775 30%, #ab8c31 57%, #b0a04d 67%);
 	font-weight: bold;
 	-webkit-background-clip: text;
+	background-clip: text;
 	-webkit-text-fill-color: transparent;
+	color: transparent;
 	white-space: nowrap;
 	position: absolute;
+	z-index: 3;
+	pointer-events: none;
 }
 
 .skill-controlzuoshou > .enable > .skillitem > .numText-child,
@@ -728,14 +840,22 @@
 	font-family: "HYZLSJ";
 	text-align: center;
 	-webkit-text-stroke: 2.7px #102030;
+	color: #102030;
+	-webkit-text-fill-color: #102030;
+	-webkit-background-clip: border-box;
+	background-clip: border-box;
 	opacity: 0.5;
-	z-index: -1;
+	z-index: 2;
 	text-shadow: none;
 	font-weight: bold;
-	-webkit-background-clip: text;
-	-webkit-text-fill-color: transparent;
 	white-space: nowrap;
 	position: absolute;
+	pointer-events: none;
+}
+
+.skill-controlzuoshou > .trigger > .skillitem > .numText-child,
+.skill-controlzuoshou > .trigger > .skillitemxianding > .numText-child {
+	right: -9px;
 }
 
 /* 左手布局阴阳标记 */

@@ -17684,8 +17684,8 @@
     },
     {
       "path": "extension/十周年UI/src/core/decadeModule.js",
-      "bytes": 6297,
-      "sha256": "d15f22f512b9162024bec1aa5c949efd1e41bf1e413f72b495b4943bf1fb5f6a"
+      "bytes": 6267,
+      "sha256": "17b1f5d8f7b1a6912b42acc67567ad814fa957fb385a5e1e1b4bffb9611d3293"
     },
     {
       "path": "extension/十周年UI/src/core/decadeUI.js",
@@ -23639,8 +23639,8 @@
     },
     {
       "path": "extension/十周年UI/ui/skill/skins/shousha.js",
-      "bytes": 18352,
-      "sha256": "b576b98ae4c46f11853440855f1b858c5ab9e273dd570536f8a39809fc8d62f6"
+      "bytes": 18604,
+      "sha256": "129e3a5d5830ca1c2462e1ca4a62d82e226a8717fd5b9da41841965b852fde26"
     },
     {
       "path": "extension/十周年UI/ui/skill/skins/xinsha.js",
@@ -23769,8 +23769,8 @@
     },
     {
       "path": "extension/十周年UI/ui/styles/skill/shousha.css",
-      "bytes": 18863,
-      "sha256": "0eebaf89a0365a77be49062eff5ee2e3db5b7e8e9e44cf3ee73afe97a7e63805"
+      "bytes": 21554,
+      "sha256": "3cc208e7d65de0c023f24d66fd3cefeb0f5209911a93f3a58c7616f979bd22da"
     },
     {
       "path": "extension/十周年UI/ui/styles/skill/shousha2.css",
@@ -23799,8 +23799,8 @@
     },
     {
       "path": "extension/十周年UI/ui/styles/skill/window/shousha.css",
-      "bytes": 19122,
-      "sha256": "7b8e5baceb4393c3683d110ca0e7f322d7ebbcdf9c773d3968168c8090694962"
+      "bytes": 21599,
+      "sha256": "c7d2128b6dfe95c755acba5e3edb95a4ed716a7eae4d77342f3816145a1acd76"
     },
     {
       "path": "extension/十周年UI/ui/styles/skill/window/xinsha.css",

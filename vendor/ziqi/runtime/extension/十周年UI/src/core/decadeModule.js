@@ -156,7 +156,8 @@ export function initDecadeModule() {
 			this.css(`${uiPath}styles/character/${skinName}.css`);
 			this.css(`${uiPath}styles/lbtn/${skinName}.css`);
 			
-			if (skinName == 'shousha' && game.zqWebVersion && game.zqWebVersion > 149) this.css(`${uiPath}styles/skill/shousha2.css`); else this.css(`${uiPath}styles/skill/${skinName}.css`);//●
+			// 手杀技能样式已将前景渐变与描边层拆分，全内核版本统一加载主样式表
+			this.css(`${uiPath}styles/skill/${skinName}.css`);
 
 			if (!isPhoneLayout) {
 				this.css(`${uiPath}styles/lbtn/window/${skinName}.css`);
