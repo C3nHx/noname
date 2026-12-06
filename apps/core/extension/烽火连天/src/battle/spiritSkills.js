@@ -128,7 +128,7 @@ function buildEquipSkills() {
 	const skills = {};
 	const trans = {};
 	for (const eq of SPIRIT_EQUIP_TEMPLATES) {
-		trans[eq.skillId] = `装·${eq.name}`;
+		trans[eq.skillId] = eq.name;
 		trans[`${eq.skillId}_info`] = `【将灵装备·${eq.name}】${eq.desc}`;
 		const p = eq.params || {};
 		if (eq.route === "bow") {
@@ -2091,25 +2091,25 @@ export const spiritSkills = {
 
 /** 汇总所有将灵技能、属性技与装备技的中文名称与 BWIKI 技能说明 */
 export const spiritTranslate = {
-	fh_growth_attrs: "灵·属性",
-	fh_growth_attrs_info: "将灵五维属性加点效果（体魄加体力上限、护甲加开局护甲、强击加首伤、谋略加手牌上限与起手牌、迅捷加出杀次数与攻击范围）。",
-	fh_equip_affixes: "装·词条",
-	fh_equip_affixes_info: "穿戴的将灵装备所附带的随机附加属性词条汇总效果。",
+	fh_growth_attrs: "灵韵",
+	fh_growth_attrs_info: "【将灵五维】将灵五维属性加点效果（体魄加体力上限、护甲加开局护甲、强击加首伤、谋略加手牌上限与起手牌、迅捷加出杀次数与攻击范围）。",
+	fh_equip_affixes: "词条",
+	fh_equip_affixes_info: "【将灵装备词条】穿戴的将灵装备所附带的随机附加属性词条汇总效果。",
 	...equipTranslate,
 };
 
 for (const sp of SPIRITS) {
 	if (sp.id === "none") continue;
 	if (sp.skillId) {
-		spiritTranslate[sp.skillId] = `灵·${sp.sk1Name}`;
+		spiritTranslate[sp.skillId] = sp.sk1Name;
 		spiritTranslate[`${sp.skillId}_info`] = `【${sp.name}·${sp.grade}级】${sp.sk1?.tiers?.max || ""}`;
 	}
 	if (sp.skill1bId) {
-		spiritTranslate[sp.skill1bId] = `灵·${sp.sk1bName}`;
+		spiritTranslate[sp.skill1bId] = sp.sk1bName;
 		spiritTranslate[`${sp.skill1bId}_info`] = `【${sp.name}·双初始技】${sp.sk1b?.tiers?.max || ""}`;
 	}
 	if (sp.skill2Id) {
-		spiritTranslate[sp.skill2Id] = `灵·${sp.sk2Name}`;
+		spiritTranslate[sp.skill2Id] = sp.sk2Name;
 		spiritTranslate[`${sp.skill2Id}_info`] = `【${sp.name}·二技能】${sp.sk2?.tiers?.max || ""}`;
 	}
 }

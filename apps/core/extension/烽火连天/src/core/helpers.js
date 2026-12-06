@@ -367,9 +367,11 @@ export function rollItemChoices(run, count = 3, opts = {}) {
 	return chosen;
 }
 
-/** 获取武将头像 URL（复用无名杀自带路径，加载失败由 CSS 优雅回退） */
+const NO_AVATAR_IDS = new Set(["wu_wuliuqi", "dc_zhuzhuxia"]);
+
+/** 获取武将头像 URL（复用无名杀自带路径，跳过已知无立绘联动/自定义 NPC，避免无意义 404） */
 export function getGeneralAvatarUrl(charId) {
-	if (!charId) return "";
+	if (!charId || NO_AVATAR_IDS.has(charId) || charId.startsWith("fh_npc_")) return "";
 	try {
 		const url = `${lib.assetURL}image/character/${charId}.jpg`;
 		return url;

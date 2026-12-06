@@ -4,7 +4,7 @@ import { MODE_NAME } from "./constants.js";
 import { loadRun, saveRun } from "./core/storage.js";
 import { buildAllSkillsAndTranslate, buildCustomCharacters, registerFenghuoRuntime } from "./battle/register.js";
 import { buildEnemySpecs, checkFenghuoResult, launchBattle } from "./battle/controller.js";
-import { ensureStyleLoaded } from "./ui/components.js";
+import { ensureStyleLoaded, enterFenghuoViewportMode, getOverlayHost, leaveFenghuoViewportMode } from "./ui/components.js";
 import { renderLobbyView, renderRunEndView } from "./ui/lobbyView.js";
 import { renderMapView } from "./ui/mapView.js";
 
@@ -61,10 +61,15 @@ export function createFenghuoModeConfig() {
 		},
 		async start() {
 			registerFenghuoRuntime();
-			ensureStyleLoaded();
+			await ensureStyleLoaded();
 
-			// 隐藏原生战场直至玩家发起战斗
+			// 大厅与地图探索阶段隐藏原生战场与战斗顶栏，并启用 1:1 移动视口，进入牌局前自动恢复
+			enterFenghuoViewportMode();
 			if (ui.arena) ui.arena.style.display = "none";
+			if (ui.system) ui.system.style.display = "none";
+			const resBtn = document.getElementById("resource-packs-button");
+			if (resBtn) resBtn.style.top = "auto";
+			if (resBtn) resBtn.style.bottom = "12px";
 			lib.init.onfree?.();
 
 			let root = document.getElementById("fh-root");
@@ -72,15 +77,25 @@ export function createFenghuoModeConfig() {
 			root = document.createElement("div");
 			root.id = "fh-root";
 			root.className = "fh-root";
-			document.body.appendChild(root);
+			getOverlayHost().appendChild(root);
 
 			const battlePromise = new Promise(resolveBattle => {
 				const enterBattle = (run, battle) => {
-					battle._frozenSpecs = buildEnemySpecs(run, battle);
+					// 优先保留战前侦察已冻结的敌方阵容，避免侦察与实际开战敌将不一致
+					if (!battle._frozenSpecs) {
+						battle._frozenSpecs = buildEnemySpecs(run, battle);
+					}
 					run.phase = "battle";
 					run.pendingBattle = battle;
 					saveRun(run);
 					root.remove();
+					leaveFenghuoViewportMode();
+					if (ui.system) ui.system.style.display = "";
+					const rb = document.getElementById("resource-packs-button");
+					if (rb) {
+						rb.style.top = "";
+						rb.style.bottom = "";
+					}
 					resolveBattle({ run, battle });
 				};
 

@@ -12,6 +12,7 @@ import { buildSpiritSnapshot, getSpiritSkillText } from "../core/spiritGrowth.js
 import { directReload, loadMeta, saveRun } from "../core/storage.js";
 import { initPrivatePile, pullFromPrivatePile, reclaimPrivateDiscards, returnCardToPrivatePile } from "./privatePile.js";
 import { resolveBattleSkillForItem } from "./itemSkills.js";
+import { leaveFenghuoViewportMode } from "../ui/components.js";
 import { mountBattleHud, showBattleEndBanner } from "../ui/battleHud.js";
 
 /** 根据当前境域与战斗类型构建敌方角色列表 */
@@ -171,9 +172,22 @@ export function buildEnemySpecs(run, battle) {
 	});
 }
 
-/** 预览某场战斗敌方简报（供战前备战面板显示） */
+/** 预览某场战斗敌方简报（供战前备战面板显示），并冻结阵容确保侦察与开战一致 */
 export function previewEnemySummary(run, battle) {
-	return buildEnemySpecs(run, battle).map(s => ({
+	const cell = battle.r != null && battle.c != null ? run.map?.grid?.[battle.r]?.[battle.c] : null;
+	if (!battle._frozenSpecs) {
+		if (cell?.data?.frozenSpecs?.length && battle.kind !== "rob" && battle.kind !== "recruit") {
+			battle._frozenSpecs = cell.data.frozenSpecs;
+		} else {
+			battle._frozenSpecs = buildEnemySpecs(run, battle);
+			if (cell && battle.kind !== "rob" && battle.kind !== "recruit") {
+				cell.data = cell.data || {};
+				cell.data.frozenSpecs = battle._frozenSpecs;
+				saveRun(run);
+			}
+		}
+	}
+	return battle._frozenSpecs.map(s => ({
 		charId: s.charId,
 		name: s.label,
 		hp: s.hp,
@@ -197,8 +211,10 @@ export async function launchBattle(run, battle) {
 	const hasDeputy = !!deputyInst;
 	const totalSeats = 1 + (hasDeputy ? 1 : 0) + enemySpecs.length;
 
-	// 初始化牌局座位
-	ui.arena.style.display = "";
+	// 初始化牌局座位（确保恢复原版视口、原生战场与顶栏显示）
+	leaveFenghuoViewportMode();
+	if (ui.arena) ui.arena.style.display = "";
+	if (ui.system) ui.system.style.display = "";
 	game.prepareArena(totalSeats);
 	game.roundNumber = 0;
 	game.shuffleNumber = 0;

@@ -8,7 +8,7 @@ import { getCharInfo, getEligibleGeneralPool, getSetStatus, sampleUnique } from 
 import { createNewRun } from "../core/runState.js";
 import { ensureGrowth, getSpentAttrPoints, getSpiritSkillProb, getSpiritStageBadge, getSpiritState, RESOURCE_META } from "../core/spiritGrowth.js";
 import { clearRun, getExtConfig, loadMeta, loadRun, saveMeta } from "../core/storage.js";
-import { el, renderAvatar, renderGeneralChip, showToast } from "./components.js";
+import { el, leaveFenghuoViewportMode, renderAvatar, renderGeneralChip, showToast } from "./components.js";
 import { openCodexModal } from "./panelViews.js";
 import { openSpiritWorkshopModal } from "./spiritWorkshopView.js";
 
@@ -57,6 +57,7 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 					class: "fh-btn sm ghost",
 					text: "切换模式",
 					onClick: () => {
+						leaveFenghuoViewportMode();
 						game.saveConfig("mode", "identity");
 						game.reload();
 					},
@@ -268,7 +269,7 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 										draw();
 									},
 								},
-								[el("div", { class: "fh-row" }, [renderAvatar(sp.avatar, sp.shortName || sp.name.replace("灵·", "")), el("div", { style: { minWidth: "0", flex: "1" } }, [el("div", { class: "fh-row-between", style: { gap: "4px" } }, [el("strong", { text: sp.name, style: { fontSize: "13px" } }), el("span", { class: "fh-tag xs", text: isNone ? "C·纯净" : getSpiritStageBadge(sp, st), style: { color: gm.color, borderColor: gm.border } })]), el("div", { class: "fh-muted", style: { fontSize: "10.5px", marginTop: "2px" }, text: isNone ? "开局+40碎银" : `Lv.${st.level} ${qm.label} · 技1:${p1}%${sp.sk2 ? (st.stage >= 1 ? ` · 已解「${sp.sk2Name}」` : ` · 锁「${sp.sk2Name}」`) : ""}` })])]), el("div", { style: { fontSize: "11px", color: "#dfd3bc", lineHeight: "1.4", display: "-webkit-box", webkitLineClamp: "2", webkitBoxOrient: "vertical", overflow: "hidden" }, text: isNone ? sp.desc : `${sp.sk1Name}：${sp.sk1?.tiers?.[st.quality] || sp.desc}` }), !isNone && (eqCnt > 0 || attrCnt > 0) ? el("div", { style: { fontSize: "10.5px", color: "#86efac" }, text: `已加点 ${attrCnt} · 已穿装备 ${eqCnt}/3` }) : null]
+								[el("div", { class: "fh-row" }, [renderAvatar(sp.avatar, sp.shortName || sp.name.replace("灵·", "")), el("div", { style: { minWidth: "0", flex: "1" } }, [el("div", { class: "fh-row-between", style: { gap: "4px" } }, [el("strong", { text: sp.name, style: { fontSize: "13px" } }), el("span", { class: "fh-tag xs", text: isNone ? "C·纯净" : getSpiritStageBadge(sp, st), style: { color: gm.color, borderColor: gm.border } })]), el("div", { class: "fh-muted", style: { fontSize: "10.5px", marginTop: "2px" }, text: isNone ? "开局+40碎银" : `Lv.${st.level} ${qm.label} · 技1:${p1}%${sp.sk2 ? (st.stage >= 1 ? ` · 已解「${sp.sk2Name}」` : ` · 锁「${sp.sk2Name}」`) : ""}` })])]), el("div", { class: "fh-clamp-2", style: { fontSize: "11px", color: "#dfd3bc", lineHeight: "1.4" }, text: isNone ? sp.desc : `${sp.sk1Name}：${sp.sk1?.tiers?.[st.quality] || sp.desc}` }), !isNone && (eqCnt > 0 || attrCnt > 0) ? el("div", { style: { fontSize: "10.5px", color: "#86efac" }, text: `已加点 ${attrCnt} · 已穿装备 ${eqCnt}/3` }) : null]
 							);
 						})
 					),

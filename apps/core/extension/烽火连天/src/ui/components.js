@@ -1,17 +1,51 @@
 // 通用 UI 组件工具：DOM 构建器、模态框、Toast、武将头像、道具卡与卡牌徽章
-import { lib } from "noname";
+import { lib, ui } from "noname";
 import { QUALITY_META } from "../constants.js";
 import { SET_MAP } from "../data/sets.js";
 import { getCardDisplayName, getCharInfo, getGeneralAvatarUrl, GROUP_COLOR, GROUP_LABEL, isRareCard, numToText, SUIT_COLOR, SUIT_SYMBOL } from "../core/helpers.js";
 
-/** 确保扩展样式表已注入 */
+/** 确保扩展样式表已注入并等待首次加载完成（避免首帧无样式闪烁） */
 export function ensureStyleLoaded() {
-	if (document.getElementById("fh-extension-style")) return;
+	const existing = document.getElementById("fh-extension-style");
+	if (existing) {
+		if (existing.sheet) return Promise.resolve();
+		return new Promise(resolve => {
+			const timer = setTimeout(resolve, 1500);
+			existing.addEventListener(
+				"load",
+				() => {
+					clearTimeout(timer);
+					resolve();
+				},
+				{ once: true }
+			);
+			existing.addEventListener(
+				"error",
+				() => {
+					clearTimeout(timer);
+					resolve();
+				},
+				{ once: true }
+			);
+		});
+	}
 	const link = document.createElement("link");
 	link.id = "fh-extension-style";
 	link.rel = "stylesheet";
-	link.href = `${lib.assetURL}extension/烽火连天/src/ui/style.css`;
+	link.href = encodeURI(`${lib.assetURL}extension/烽火连天/src/ui/style.css`);
+	const p = new Promise(resolve => {
+		const timer = setTimeout(resolve, 1500);
+		link.onload = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		link.onerror = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+	});
 	document.head.appendChild(link);
+	return p;
 }
 
 /** 轻量 DOM 工厂 */
@@ -34,12 +68,51 @@ export function el(tag, attrs = {}, children = []) {
 	return node;
 }
 
-/** 浮动 Toast 提示 */
-export function showToast(msg, duration = 2200) {
+let savedViewportContent = null;
+let viewportModeActive = false;
+
+/** 获取独立于 body 缩放(transform: scale)的顶层挂载节点，确保手机端 1:1 清晰显示 */
+export function getOverlayHost() {
+	return document.documentElement || document.body;
+}
+
+/** 探索/大厅阶段启用 device-width 移动视口，避免真机按 980px 虚拟桌面宽度把文字缩成 0.4 倍 */
+export function enterFenghuoViewportMode() {
+	if (typeof document === "undefined" || viewportModeActive) return;
+	const meta = document.querySelector('meta[name="viewport"]');
+	if (meta) {
+		savedViewportContent = meta.getAttribute("content") ?? "user-scalable=no, viewport-fit=cover";
+		meta.setAttribute("content", "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover");
+		viewportModeActive = true;
+	}
+}
+
+/** 进入牌局或离开模式前恢复无名杀原版 viewport 与缩放，保证十周年UI/原版战场完全不受影响 */
+export function leaveFenghuoViewportMode() {
+	if (typeof document === "undefined" || !viewportModeActive) return;
+	const meta = document.querySelector('meta[name="viewport"]');
+	if (meta && savedViewportContent !== null) {
+		meta.setAttribute("content", savedViewportContent);
+	}
+	viewportModeActive = false;
+	try {
+		if (typeof ui?.updatex === "function") {
+			setTimeout(() => ui.updatex(), 0);
+		}
+	} catch {
+		// 忽略测试环境无 ui.updatex 时的异常
+	}
+}
+
+/** 浮动 Toast 提示（最多同时保留 2 条，避免连续点击遮挡标题栏） */
+export function showToast(msg, duration = 2000) {
 	let box = document.getElementById("fh-toast-box");
 	if (!box) {
 		box = el("div", { id: "fh-toast-box", class: "fh-toast-box" });
-		document.body.appendChild(box);
+		getOverlayHost().appendChild(box);
+	}
+	while (box.children.length >= 2) {
+		box.firstElementChild?.remove();
 	}
 	const item = el("div", { class: "fh-toast", text: msg });
 	box.appendChild(item);
@@ -65,7 +138,7 @@ export function openModal({ title, subtitle = "", body, footer = null, narrow = 
 	const bodyWrap = el("div", { class: "fh-modal-body" }, Array.isArray(body) ? body : [body]);
 	const modal = el("div", { class: `fh-modal${narrow ? " narrow" : ""}` }, [header, bodyWrap, footer ? el("div", { class: "fh-modal-footer" }, Array.isArray(footer) ? footer : [footer]) : null]);
 	backdrop.appendChild(modal);
-	document.body.appendChild(backdrop);
+	getOverlayHost().appendChild(backdrop);
 	return { close, backdrop, bodyWrap };
 }
 

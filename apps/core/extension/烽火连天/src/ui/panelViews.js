@@ -239,7 +239,7 @@ export function openRosterModal(run, onRefresh) {
 			gGrid.appendChild(
 				renderGeneralChip(gid, {
 					selected: sel,
-					extra: sel ? el("span", { class: "fh-tag", text: "当前出战", style: { color: "#fbbf24" } }) : null,
+					extra: sel ? el("span", { class: "fh-tag", text: "当前出战", style: { color: "#fbbf24", alignSelf: "flex-start" } }) : null,
 					onClick: () => {
 						run.selectedGeneral = gid;
 						saveRun(run);
