@@ -2,6 +2,7 @@
 import { lib, game, get, _status } from "noname";
 import { pickOne, randInt } from "../core/helpers.js";
 import { PUYUAN_POOL } from "../data/decks.js";
+import { hasDamageNature, reduceDamage } from "./damageUtils.js";
 
 /** 宝物商人压箱底秘宝池（适配敌方 AI，避免引用我方私人牌堆造成异常） */
 export const MERCHANT_RELIC_SKILLS = ["fh_npc_relic_thunder", "fh_npc_relic_thorns", "fh_npc_relic_mirror", "fh_npc_relic_leech", "fh_npc_relic_haste"];
@@ -118,13 +119,15 @@ export const npcSkills = {
 	},
 	fh_npc_cuihuo: {
 		forced: true,
+		silent: true,
+		popup: false,
 		mod: {
 			cardUsable: (card, _p, num) => (card?.name === "sha" ? num + 1 : num),
 		},
-		trigger: { player: "phaseAfter", source: ["damageBegin1", "damageBegin2"] },
+		trigger: { global: "phaseAfter", source: ["damageBegin1", "damageBegin2"] },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return Boolean(player.storage.fh_smith_bonus_used);
-			if (name === "damageBegin1") return event.card?.name === "sha" && !event.nature;
+			if (name === "damageBegin1") return event.card?.name === "sha" && !hasDamageNature(event);
 			return !player.storage.fh_smith_bonus_used && player.countCards("e") > 0 && event.num > 0;
 		},
 		async content(event, trigger, player) {
@@ -132,6 +135,7 @@ export const npcSkills = {
 				player.storage.fh_smith_bonus_used = false;
 				return;
 			}
+			player.logSkill("fh_npc_cuihuo", trigger.player);
 			if (event.triggername === "damageBegin1") {
 				trigger.nature = "fire";
 				return;
@@ -144,6 +148,8 @@ export const npcSkills = {
 	},
 	fh_npc_zhenjia: {
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { player: "damageEnd", global: "phaseAfter" },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return Boolean(player.storage.fh_smith_counter_used);
@@ -154,6 +160,7 @@ export const npcSkills = {
 				player.storage.fh_smith_counter_used = false;
 				return;
 			}
+			player.logSkill("fh_npc_zhenjia");
 			const curRound = game.roundNumber || 1;
 			if (player.storage.fh_smith_armor_round !== curRound) {
 				player.storage.fh_smith_armor_round = curRound;
@@ -209,6 +216,8 @@ export const npcSkills = {
 	},
 	fh_npc_huandou: {
 		forced: true,
+		silent: true,
+		popup: false,
 		mark: true,
 		marktext: "筹",
 		intro: {
@@ -228,6 +237,7 @@ export const npcSkills = {
 				return;
 			}
 			if (event.triggername === "damageBegin2") {
+				player.logSkill("fh_npc_huandou", trigger.player);
 				const add = player.storage.fh_npc_chou || 0;
 				player.storage.fh_npc_chou = 0;
 				player.markSkill("fh_npc_huandou");
@@ -235,6 +245,7 @@ export const npcSkills = {
 				game.log(player, `消耗 ${add} 枚「筹」触发【移花】，本次伤害 +${add}！`);
 				return;
 			}
+			player.logSkill("fh_npc_huandou");
 			player.storage.fh_npc_hd_used = true;
 			await player.draw(1);
 			player.storage.fh_npc_chou = Math.min(2, (player.storage.fh_npc_chou || 0) + 1);
@@ -284,7 +295,7 @@ export const npcSkills = {
 			player.storage.fh_npc_gold_dropped = (player.storage.fh_npc_gold_dropped || 0) + 1;
 			_status.fhRobGoldDropped = (_status.fhRobGoldDropped || 0) + 1;
 			player.markSkill("fh_npc_jinjia");
-			trigger.num--;
+			reduceDamage(trigger, 1);
 			game.log(player, `触发【散财】，震落 1 枚「金」（伤害 -1，战后赏银 +25）！`);
 			if (trigger.source && trigger.source.isAlive() && trigger.source !== player) {
 				await trigger.source.draw(1);
@@ -323,7 +334,7 @@ export const npcSkills = {
 		forced: true,
 		usable: 1,
 		trigger: { player: "damageEnd" },
-		filter: (e, p) => e.card?.name === "sha" && e.source && e.source !== p && e.source.isAlive() && e.source.countCards("h") > 0,
+		filter: (e, p) => e.num > 0 && e.card?.name === "sha" && e.source && e.source !== p && e.source.isAlive() && e.source.countCards("h") > 0,
 		async content(_e, trigger, player) {
 			const c = pickOne(trigger.source.getCards("h"));
 			if (c) {
@@ -368,7 +379,7 @@ export const npcSkills = {
 		filter(event, player, name) {
 			if (name === "dieBegin") return true;
 			const curRound = game.roundNumber || 1;
-			return event.card?.name === "sha" && _status.fhWuhuDrawRound !== curRound;
+			return event.num > 0 && event.card?.name === "sha" && _status.fhWuhuDrawRound !== curRound;
 		},
 		async content(event, _t, player) {
 			if (event.triggername === "dieBegin") {
@@ -394,7 +405,7 @@ export const npcSkills = {
 		forced: true,
 		usable: 1,
 		trigger: { source: "damageSource" },
-		filter: (e, p) => e.player && e.player !== p && e.player.isAlive() && e.player.countCards("he") > 0,
+		filter: (e, p) => e.num > 0 && e.player && e.player !== p && e.player.isAlive() && e.player.countCards("he") > 0,
 		async content(_e, trigger, player) {
 			const c = pickOne(trigger.player.getCards("he"));
 			if (c) {
@@ -407,6 +418,8 @@ export const npcSkills = {
 	/** 奇遇·校场演武：演武擂主 */
 	fh_egg_jiaoyi: {
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { player: ["phaseZhunbeiBegin", "damageBegin4"], global: "phaseAfter" },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return Boolean(player.storage.fh_jy_used);
@@ -418,9 +431,10 @@ export const npcSkills = {
 				player.storage.fh_jy_used = false;
 				return;
 			}
+			player.logSkill("fh_egg_jiaoyi");
 			if (event.triggername === "damageBegin4") {
 				player.storage.fh_jy_used = true;
-				trigger.num--;
+				reduceDamage(trigger, 1);
 				game.log(player, "【较艺】卸力，本回合首次受到伤害 -1！");
 				return;
 			}
@@ -431,6 +445,8 @@ export const npcSkills = {
 	/** 招募台·武力降伏：名将试炼 */
 	fh_egg_shilian: {
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { player: "damageBegin4", global: "phaseAfter" },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return Boolean(player.storage.fh_sl_used);
@@ -441,8 +457,9 @@ export const npcSkills = {
 				player.storage.fh_sl_used = false;
 				return;
 			}
+			player.logSkill("fh_egg_shilian");
 			player.storage.fh_sl_used = true;
-			trigger.num--;
+			reduceDamage(trigger, 1);
 			await player.draw(1);
 			game.log(player, "【试炼】化解重击，本次伤害 -1 并摸 1 张牌！");
 		},

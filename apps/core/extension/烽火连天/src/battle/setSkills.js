@@ -3,6 +3,7 @@ import { lib, game, ui, get, _status } from "noname";
 import { CAVALRY_DEPUTIES } from "../data/deputy.js";
 import { ZHULU_CARD_NAMES } from "../constants.js";
 import { getCharInfo, getEligibleGeneralPool, pickOne, randInt, resolveSkillId, sampleUnique } from "../core/helpers.js";
+import { cleanRevivedPlayerState } from "./damageUtils.js";
 
 /** 记录玩家发动限定技次数（供【张绣的披风】增伤与【驴】重置使用） */
 export function markLimitedUsed(player, skillId) {
@@ -96,7 +97,6 @@ export const setSkills = {
 		},
 		async content(event, trigger, player) {
 			const bonus = randInt(1, 3);
-			trigger.baseDamage = (trigger.baseDamage || 1) + bonus;
 			trigger.fhRenaiBonus = bonus;
 			player.popup(`仁爱+${bonus}`);
 			game.log(player, "触发【仁爱套2】，", trigger.card, `回复值 +${bonus}`);
@@ -109,7 +109,8 @@ export const setSkills = {
 				silent: true,
 				trigger: { global: "recoverBegin" },
 				filter(event, player) {
-					return event.card?.name === "tao" && event.source === player && event.getParent("useCard")?.fhRenaiBonus > 0;
+					const parent = event.getParent("useCard");
+					return parent?.card?.name === "tao" && parent.player === player && parent.fhRenaiBonus > 0;
 				},
 				async content(event, trigger) {
 					const parent = trigger.getParent("useCard");
@@ -285,7 +286,7 @@ export const setSkills = {
 		forced: true,
 		trigger: { player: "useCard", source: "damageBegin2" },
 		filter(event, player, name) {
-			if (name === "useCard") return event.card?.name === "taoyuan";
+			if (name === "useCard") return event.card?.name === "taoyuan" && !player.hasSkill("fh_set_taoyuan_4");
 			const parent = event.getParent("useCard");
 			return parent && parent.targets?.length >= 2 && (event.card?.name === "sha" || get.type(event.card) === "trick") && (player.storage.fh_taoyuan_mark || 0) > 0;
 		},
@@ -305,7 +306,11 @@ export const setSkills = {
 		charlotte: true,
 		forced: true,
 		trigger: { global: "gameStart", player: "enterGame" },
+		filter(_e, player) {
+			return !player.storage.fh_faming2_init;
+		},
 		async content(event, trigger, player) {
+			player.storage.fh_faming2_init = true;
 			const native = resolveSkillId(["pytianjiang"], null);
 			if (native && !player.hasSkill(native)) {
 				player.addSkill(native);
@@ -377,9 +382,11 @@ export const setSkills = {
 	fh_set_nanman_4: {
 		charlotte: true,
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { global: ["damageEnd", "useCardAfter"], source: "damageBegin2" },
 		filter(event, player, name) {
-			if (name === "damageEnd") return event.card?.name === "nanman";
+			if (name === "damageEnd") return event.card?.name === "nanman" && event.num > 0;
 			if (name === "useCardAfter") return event.card?.name === "nanman" && (event._fhNanmanTotal || 0) > 4;
 			return (player.storage.fh_nanman4_bonus || 0) > 0;
 		},
@@ -388,9 +395,11 @@ export const setSkills = {
 				const p = trigger.getParent("useCard");
 				if (p) p._fhNanmanTotal = (p._fhNanmanTotal || 0) + trigger.num;
 			} else if (event.triggername === "useCardAfter") {
+				player.logSkill("fh_set_nanman_4");
 				player.storage.fh_nanman4_bonus = (player.storage.fh_nanman4_bonus || 0) + 1;
 				game.log(player, "触发【南蛮套4】，本局所有伤害永久 +1！");
 			} else {
+				player.logSkill("fh_set_nanman_4", trigger.player);
 				trigger.num += player.storage.fh_nanman4_bonus || 0;
 			}
 		},
@@ -453,7 +462,7 @@ export const setSkills = {
 		forced: true,
 		trigger: { source: "damageSource" },
 		filter(event) {
-			return event.card && get.color(event.card) === "black";
+			return event.num > 0 && event.card && get.color(event.card) === "black";
 		},
 		async content(event, trigger, player) {
 			await player.gainMaxHp(1);
@@ -464,7 +473,7 @@ export const setSkills = {
 		forced: true,
 		trigger: { source: "damageBegin2" },
 		filter(event) {
-			return event.card && get.color(event.card) === "black";
+			return event.num > 0 && event.card && get.color(event.card) === "black";
 		},
 		async content(event, trigger, player) {
 			trigger.num += player.maxHp;
@@ -527,6 +536,7 @@ export const setSkills = {
 			dead.identity = "zhong";
 			dead.side = true;
 			dead.setIdentity("副");
+			cleanRevivedPlayerState(dead);
 			await dead.draw(3);
 			game.log(player, "触发【雄骑套2】，召唤骑兵副将", dead, "登场！");
 		},
@@ -572,9 +582,9 @@ export const setSkills = {
 				const buttons = baseSkills.map(sk => [sk, get.translation(sk)]);
 				const res = await player
 					.chooseButton({
-						prompt: "选择要保留的技能（其余将被替换为随机技能）",
-						dialog: ["选择保留的技能", [buttons, "tdnodes"]],
-						selectButton: [0, baseSkills.length],
+						createDialog: ["选择要保留的技能（其余将被替换为随机技能；点取消则全部替换）", [buttons, "tdnodes"]],
+						selectButton: [1, baseSkills.length],
+						forced: false,
 					})
 					.forResult();
 				if (res?.bool && res.links) keep = res.links.slice();

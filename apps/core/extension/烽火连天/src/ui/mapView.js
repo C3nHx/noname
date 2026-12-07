@@ -68,11 +68,39 @@ export function renderMapView(root, run, { onLaunchBattle, onExitToLobby }) {
 	root.innerHTML = "";
 
 	// === 顶栏 ===
-	const flagNode = el("div", { class: "fh-banner-flag", onClick: () => flagNode.classList.toggle("open") }, [iconText("flag", `${diffCfg.name} · 第 ${run.floor}/${run.maxFloors} 层`, { size: 15, color: "#fde68a" }), el("span", { text: `${realm.name}「${realm.plaque}」`, style: { color: "#fde68a", fontSize: "12px" } }), el("div", { class: "fh-banner-tooltip" }, [el("strong", { text: `本层剩余信息（${realm.name}）`, style: { color: "#fbbf24" } }), el("div", { html: `首领 BOSS：<b>${stats.boss}</b> &nbsp;|&nbsp; 精英：<b>${stats.elite}</b> &nbsp;|&nbsp; 普通敌：<b>${stats.minion}</b>` }), el("div", { html: `铁匠铺：<b>${stats.blacksmith}</b> &nbsp;|&nbsp; 卡牌商：<b>${stats.cardShop}</b> &nbsp;|&nbsp; 宝物商：<b>${stats.itemShop}</b>` }), el("div", { html: `招募台：<b>${stats.recruit}</b> &nbsp;|&nbsp; 宝物台：<b>${stats.treasure}</b> &nbsp;|&nbsp; 宝箱：<b>${stats.chest}</b>` }), el("div", { html: `奇遇事件：<b>${stats.event}</b> &nbsp;|&nbsp; 路障：<b>${stats.roadblock}</b> &nbsp;|&nbsp; 未探迷雾：<b>${stats.fog}</b>` }), el("div", { class: "fh-muted", style: { marginTop: "6px" }, text: "提示：寻首领无需炸路障，缺失建筑可能藏在路障隔断房的迷雾中。" })])]);
+	const tooltipNode = el("div", { class: "fh-banner-tooltip" }, [el("strong", { text: `本层剩余信息（${realm.name}）`, style: { color: "#fbbf24" } }), el("div", { html: `首领 BOSS：<b>${stats.boss}</b> &nbsp;|&nbsp; 精英：<b>${stats.elite}</b> &nbsp;|&nbsp; 普通敌：<b>${stats.minion}</b>` }), el("div", { html: `铁匠铺：<b>${stats.blacksmith}</b> &nbsp;|&nbsp; 卡牌商：<b>${stats.cardShop}</b> &nbsp;|&nbsp; 宝物商：<b>${stats.itemShop}</b>` }), el("div", { html: `招募台：<b>${stats.recruit}</b> &nbsp;|&nbsp; 宝物台：<b>${stats.treasure}</b> &nbsp;|&nbsp; 宝箱：<b>${stats.chest}</b>` }), el("div", { html: `奇遇事件：<b>${stats.event}</b> &nbsp;|&nbsp; 路障：<b>${stats.roadblock}</b> &nbsp;|&nbsp; 未探迷雾：<b>${stats.fog}</b>` }), el("div", { class: "fh-muted", style: { marginTop: "4px" }, text: "提示：寻首领无需炸路障，缺失建筑可能藏在路障隔断房的迷雾中。" })]);
+	const flagNode = el(
+		"div",
+		{
+			class: "fh-banner-flag",
+			onClick: e => {
+				e.stopPropagation();
+				const opened = flagNode.classList.toggle("open");
+				if (opened) {
+					// 顶栏在手机横屏横向可滚动，采用 fixed 定位避免被 overflow 裁切
+					const fr = flagNode.getBoundingClientRect();
+					tooltipNode.style.top = `${Math.min(window.innerHeight - 140, Math.round(fr.bottom + 6))}px`;
+					tooltipNode.style.left = `${Math.max(8, Math.min(window.innerWidth - 280, Math.round(fr.left)))}px`;
+					const closeOutside = ev => {
+						if (!flagNode.isConnected) {
+							document.removeEventListener("pointerdown", closeOutside);
+							return;
+						}
+						if (!flagNode.contains(ev.target)) {
+							flagNode.classList.remove("open");
+							document.removeEventListener("pointerdown", closeOutside);
+						}
+					};
+					setTimeout(() => document.addEventListener("pointerdown", closeOutside), 0);
+				}
+			},
+		},
+		[iconText("flag", `${diffCfg.name} · 第 ${run.floor}/${run.maxFloors} 层`, { size: 15, color: "#fde68a" }), el("span", { class: "fh-banner-realm", text: `${realm.name}「${realm.plaque}」`, style: { color: "#fde68a", fontSize: "12px" } }), tooltipNode]
+	);
 
 	const alignBox = el("div", { class: "fh-align-box", title: `当前商店价格倍率：${Math.round(getPriceFactor(run) * 100)}%（满100下层必进对应特殊境）` }, [el("span", { text: `仁 ${run.renyi}`, style: { color: run.renyi >= 100 ? "#6ee7b7" : "#a7f3d0", fontWeight: "700" } }), el("div", { class: "fh-align-bar" }, el("div", { class: "fh-align-fill ren", style: { width: `${run.renyi}%` } })), el("span", { text: `暴 ${run.canbao}`, style: { color: run.canbao >= 100 ? "#f87171" : "#fca5a5", fontWeight: "700" } }), el("div", { class: "fh-align-bar" }, el("div", { class: "fh-align-fill can", style: { width: `${run.canbao}%` } })), el("span", { class: "fh-muted", text: `价${Math.round(getPriceFactor(run) * 100)}%` })]);
 
-	const topbar = el("div", { class: "fh-topbar" }, [el("div", { class: "fh-top-group" }, [flagNode, el("div", { class: "fh-stat-pill hp" }, [iconText("heart", `体力 ${run.hp}/${run.maxHp}`, { size: 14, color: "#f87171" })]), el("div", { class: "fh-stat-pill silver" }, [iconText("ingot", `碎银 ${run.silver}`, { size: 14, color: "#fbbf24" })]), el("div", { class: "fh-stat-pill" }, [iconText("roadblock", `栈道 ×${roadClearQty}`, { size: 14, color: "#e5b869" })]), alignBox]), el("div", { class: "fh-top-group" }, [el("button", { class: "fh-btn sm", onClick: () => openBagModal(run, { onRefresh: refresh, onTriggerBattle: startBattleWithPrep, onProcessPrompts: runPrompts }) }, [iconText("bag", `背包 (${totalCons}/${run.passives.length})`, { size: 13, color: "#f6c94c" })]), el("button", { class: "fh-btn sm", onClick: () => openSetsModal(run) }, [iconText("sparkle", `套装 (${activeSets.length})`, { size: 13, color: "#c4b5fd" })]), el("button", { class: "fh-btn sm", onClick: () => openDeckModal(run) }, [iconText("cards", `牌堆 (${run.deck.length})`, { size: 13, color: "#7dd3fc" })]), el("button", { class: "fh-btn sm", onClick: () => openRosterModal(run, refresh) }, [iconText("shield", `阵容 (${run.generals.length})`, { size: 13, color: "#86efac" })]), el("button", { class: "fh-btn sm ghost", onClick: () => openCodexModal() }, [iconText("book", "图鉴", { size: 13, color: "#d6c5a3" })]), el("button", { class: "fh-btn sm ghost", text: "大厅", onClick: onExitToLobby })])]);
+	const topbar = el("div", { class: "fh-topbar fh-map-topbar" }, [el("div", { class: "fh-top-group fh-top-stats" }, [flagNode, el("div", { class: "fh-stat-pill hp" }, [iconText("heart", `体力 ${run.hp}/${run.maxHp}`, { size: 14, color: "#f87171" })]), el("div", { class: "fh-stat-pill silver" }, [iconText("ingot", `碎银 ${run.silver}`, { size: 14, color: "#fbbf24" })]), el("div", { class: "fh-stat-pill" }, [iconText("roadblock", `栈道 ×${roadClearQty}`, { size: 14, color: "#e5b869" })]), alignBox]), el("div", { class: "fh-top-group fh-top-actions" }, [el("button", { class: "fh-btn sm", onClick: () => openBagModal(run, { onRefresh: refresh, onTriggerBattle: startBattleWithPrep, onProcessPrompts: runPrompts }) }, [iconText("bag", `背包 (${totalCons}/${run.passives.length})`, { size: 13, color: "#f6c94c" })]), el("button", { class: "fh-btn sm", onClick: () => openSetsModal(run) }, [iconText("sparkle", `套装 (${activeSets.length})`, { size: 13, color: "#c4b5fd" })]), el("button", { class: "fh-btn sm", onClick: () => openDeckModal(run) }, [iconText("cards", `牌堆 (${run.deck.length})`, { size: 13, color: "#7dd3fc" })]), el("button", { class: "fh-btn sm", onClick: () => openRosterModal(run, refresh) }, [iconText("shield", `阵容 (${run.generals.length})`, { size: 13, color: "#86efac" })]), el("button", { class: "fh-btn sm ghost", onClick: () => openCodexModal() }, [iconText("book", "图鉴", { size: 13, color: "#d6c5a3" })]), el("button", { class: "fh-btn sm ghost", text: "大厅", onClick: onExitToLobby })])]);
 
 	// === 地图主舞台 ===
 	const bossCharId = resolveCharacterId(realm.boss?.candidates || [], realm.boss?.name || "");
@@ -83,6 +111,9 @@ export function renderMapView(root, run, { onLaunchBattle, onExitToLobby }) {
 		class: "fh-grid",
 		style: { gridTemplateColumns: `repeat(${map.cols}, auto)`, borderColor: realm.accent },
 	});
+	// 写入行列 CSS 变量，便于手机横屏按真实地图行数等比缩放，一屏完整可见
+	gridEl.style.setProperty("--fh-map-rows", String(map.rows));
+	gridEl.style.setProperty("--fh-map-cols", String(map.cols));
 
 	for (let r = 0; r < map.rows; r++) {
 		for (let c = 0; c < map.cols; c++) {

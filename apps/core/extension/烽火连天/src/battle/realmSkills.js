@@ -2,6 +2,7 @@
 import { lib, game, get, _status } from "noname";
 import { BINGJIN_ROUND } from "../constants.js";
 import { pickOne, randInt } from "../core/helpers.js";
+import { cleanRevivedPlayerState, hasDamageNature, isLinkedDamage, reduceDamage } from "./damageUtils.js";
 
 const TYPE_LABEL = { basic: "本", trick: "囊", equip: "备" };
 
@@ -24,17 +25,20 @@ export const realmSkills = {
 	// ======================== 副将技能（固定 AI 托管） ========================
 	fh_dep_yicong: {
 		forced: true,
+		silent: true,
+		popup: false,
 		mod: {
 			globalTo: (_from, to, dist) => (to.hp <= 2 ? dist + 1 : dist),
 		},
 		trigger: { source: "damageBegin2", player: "phaseUseBegin" },
 		filter(event, player, name) {
-			if (name === "phaseUseBegin") return true;
-			return event.card?.name === "sha" && !player.storage.fh_yc_used;
+			if (name === "phaseUseBegin") return Boolean(player.storage.fh_yc_used);
+			return event.num > 0 && event.card?.name === "sha" && !player.storage.fh_yc_used;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseUseBegin") player.storage.fh_yc_used = false;
 			else {
+				player.logSkill("fh_dep_yicong", trigger.player);
 				player.storage.fh_yc_used = true;
 				trigger.num++;
 			}
@@ -52,7 +56,7 @@ export const realmSkills = {
 	fh_dep_langqi_sk: {
 		forced: true,
 		trigger: { source: "damageSource" },
-		filter: e => e.card?.name === "sha" && e.player?.isAlive(),
+		filter: e => e.num > 0 && e.card?.name === "sha" && e.player?.isAlive(),
 		async content(_e, trigger, player) {
 			const c = pickOne(trigger.player.getCards("he"));
 			if (c) await trigger.player.discard({ cards: [c] });
@@ -65,7 +69,7 @@ export const realmSkills = {
 		trigger: { player: "damageBegin4" },
 		filter: e => e.num > 0,
 		async content(_e, trigger) {
-			trigger.num--;
+			reduceDamage(trigger, 1);
 		},
 	},
 	fh_dep_qingzhou_sk: {
@@ -82,10 +86,16 @@ export const realmSkills = {
 	},
 	fh_dep_wudang_sk: {
 		forced: true,
+		silent: true,
+		popup: false,
 		mod: { targetInRange: card => (card?.name === "sha" ? true : undefined) },
 		trigger: { source: "damageSource" },
+		filter: e => e.num > 0,
 		async content(_e, _t, player) {
-			if (Math.random() < 0.5) await player.draw(1);
+			if (Math.random() < 0.5) {
+				player.logSkill("fh_dep_wudang_sk");
+				await player.draw(1);
+			}
 		},
 	},
 	fh_dep_danyang_sk: {
@@ -121,6 +131,7 @@ export const realmSkills = {
 		trigger: { player: "useCard" },
 		filter: e => e.card?.name === "sha",
 		async content(_e, trigger) {
+			trigger.directHit ??= [];
 			trigger.directHit.addArray(game.players);
 		},
 	},
@@ -130,17 +141,18 @@ export const realmSkills = {
 		filter: (e, p) => e.player === game.me && e.num > 0 && p.hp > 1 && p.storage.fh_jf_r !== game.roundNumber,
 		async content(_e, trigger, player) {
 			player.storage.fh_jf_r = game.roundNumber;
-			trigger.num--;
+			reduceDamage(trigger, 1);
 			await player.loseHp(1);
 			game.log(player, "【解烦卫】替主将分担了 1 点伤害");
 		},
 	},
 	fh_dep_tengjia_sk: {
 		forced: true,
-		trigger: { target: "useCardToBefore", player: "damageBegin4" },
+		// 火伤增伤置入 damageBegin3（与本体 tengjia2 对齐），兼容复合属性
+		trigger: { target: "useCardToBefore", player: "damageBegin3" },
 		filter(event, _p, name) {
-			if (name === "useCardToBefore") return ["nanman", "wanjian"].includes(event.card?.name) || (event.card?.name === "sha" && !event.card.nature);
-			return event.nature === "fire";
+			if (name === "useCardToBefore") return ["nanman", "wanjian"].includes(event.card?.name) || (event.card?.name === "sha" && !hasDamageNature(event.card));
+			return hasDamageNature(event, "fire");
 		},
 		async content(event, trigger) {
 			if (event.triggername === "useCardToBefore") trigger.cancel();
@@ -156,17 +168,20 @@ export const realmSkills = {
 	},
 	fh_boss_zhangrang_limit: {
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { global: ["damageEnd", "phaseAfter"] },
 		filter(event, player, name) {
-			if (name === "phaseAfter") return true;
-			return event.player === player && _status.currentPhase === game.me;
+			if (name === "phaseAfter") return (player.storage.fh_zr_dmg || 0) > 0;
+			return event.num > 0 && event.player === player && _status.currentPhase === game.me;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseAfter") {
 				player.storage.fh_zr_dmg = 0;
 			} else {
 				player.storage.fh_zr_dmg = (player.storage.fh_zr_dmg || 0) + trigger.num;
-				if (player.storage.fh_zr_dmg > 5 && game.me) {
+				if (player.storage.fh_zr_dmg > 5 && game.me?.isAlive() && !game.me.hasSkill("fh_zr_lock")) {
+					player.logSkill("fh_boss_zhangrang_limit", game.me);
 					game.me.addTempSkill("fh_zr_lock", "phaseAfter");
 					game.log(player, "触发【张让威权】，本回合伤害超限，限制用牌！");
 				}
@@ -183,6 +198,10 @@ export const realmSkills = {
 	fh_boss_zhangrang_rage: {
 		forced: true,
 		trigger: { player: "damageEnd", source: "damageBegin2" },
+		filter(event, player, name) {
+			if (name === "damageEnd") return event.num > 0 && (player.storage.fh_zr_rage || 0) < 4;
+			return event.num > 0 && (player.storage.fh_zr_rage || 0) > 0;
+		},
 		async content(event, trigger, player) {
 			if (event.triggername === "damageEnd") {
 				player.storage.fh_zr_rage = Math.min(4, (player.storage.fh_zr_rage || 0) + 1);
@@ -217,8 +236,8 @@ export const realmSkills = {
 		forced: true,
 		trigger: { global: "damageEnd", source: "damageBegin2" },
 		filter(event, player, name) {
-			if (name === "damageEnd") return event.player.side === player.side && event.player.hasSkill("fh_boss_fuchou");
-			return (player.storage.fh_fuchou || 0) > 0;
+			if (name === "damageEnd") return event.num > 0 && event.player.side === player.side && event.player.hasSkill("fh_boss_fuchou");
+			return event.num > 0 && (player.storage.fh_fuchou || 0) > 0;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "damageEnd") player.storage.fh_fuchou = Math.min(5, (player.storage.fh_fuchou || 0) + 1);
@@ -271,21 +290,30 @@ export const realmSkills = {
 			dead.side = player.side;
 			dead.identity = "fan";
 			dead.setIdentity("尸魃");
+			cleanRevivedPlayerState(dead);
 			await dead.draw(2);
 			game.log(player, "发动【秽土】，将", dead, "复生为【黄天尸魃】！");
 		},
 	},
 	fh_boss_shiba_sk: {
 		forced: true,
-		trigger: { player: ["damageEnd", "damageBegin4", "phaseAfter"] },
+		silent: true,
+		popup: false,
+		// 使用 global: phaseAfter 确保任意角色回合结束后都能重置当回合受击状态
+		trigger: { player: ["damageEnd", "damageBegin4"], global: "phaseAfter" },
 		filter(event, player, name) {
+			if (name === "phaseAfter") return Boolean(player.storage.fh_shiba_hit);
 			if (name === "damageBegin4") return player.storage.fh_shiba_hit && event.num > 1;
-			return true;
+			return event.num > 0;
 		},
 		async content(event, trigger, player) {
-			if (event.triggername === "phaseAfter") player.storage.fh_shiba_hit = false;
-			else if (event.triggername === "damageBegin4") trigger.num = 1;
-			else {
+			if (event.triggername === "phaseAfter") {
+				player.storage.fh_shiba_hit = false;
+			} else if (event.triggername === "damageBegin4") {
+				player.logSkill("fh_boss_shiba_sk");
+				trigger.num = 1;
+			} else {
+				player.logSkill("fh_boss_shiba_sk");
 				player.storage.fh_shiba_hit = true;
 				await player.draw(1);
 			}
@@ -306,6 +334,7 @@ export const realmSkills = {
 	fh_boss_sanhe: {
 		forced: true,
 		trigger: { player: "damageEnd" },
+		filter: e => e.num > 0,
 		async content(_e, _t, player) {
 			await player.draw(3);
 		},
@@ -334,13 +363,19 @@ export const realmSkills = {
 	// 4. 墨客境
 	fh_boss_mobao: {
 		forced: true,
-		trigger: { source: "damageBegin2", player: "damageBegin4" },
-		filter: e => !!e.card,
+		// 黑牌受伤增伤置入 damageBegin3，红牌免伤留 damageBegin4；自伤黑牌不重复叠加
+		trigger: { source: "damageBegin2", player: ["damageBegin3", "damageBegin4"] },
+		filter(e, p, name) {
+			if (!e.card || e.num <= 0) return false;
+			const color = get.color(e.card);
+			if (name === "damageBegin4") return color === "red";
+			if (name === "damageBegin3") return color === "black" && e.source !== p;
+			return color === "black";
+		},
 		async content(event, trigger) {
-			const color = get.color(trigger.card);
-			if (event.triggername === "damageBegin4" && color === "red") {
+			if (event.triggername === "damageBegin4") {
 				trigger.cancel();
-			} else if (color === "black") {
+			} else {
 				trigger.num++;
 			}
 		},
@@ -381,9 +416,10 @@ export const realmSkills = {
 				if (usedType !== want) {
 					game.log(player, "【和弦】断音！", target, "使用了非声明类别牌，结束出牌阶段！");
 					target.storage.fh_hexian_type = null;
+					target.removeSkill("fh_hexian_mark");
+					target.unmarkSkill("fh_hexian_mark");
 					const phaseUse = trigger.getParent("phaseUse");
 					if (phaseUse) phaseUse.skipped = true;
-					target.endPhase?.();
 					if (typeof _status.fhUpdateHud === "function") _status.fhUpdateHud();
 				} else {
 					const next = rollNext();
@@ -431,12 +467,14 @@ export const realmSkills = {
 		forced: true,
 		trigger: { global: ["damageEnd", "phaseJieshuBegin"] },
 		filter(event, player, name) {
-			if (name === "damageEnd") return event.card?.name === "nanman" && event.player.side !== player.side;
-			return event.player.side !== player.side && (event.player.storage.fh_manchuang || 0) >= 7;
+			if (name === "damageEnd") return event.num > 0 && event.card?.name === "nanman" && event.player?.isAlive() && event.player.side !== player.side;
+			return event.player?.isAlive() && event.player.side !== player.side && (event.player.storage.fh_manchuang || 0) >= 7;
 		},
 		async content(event, trigger) {
 			if (event.triggername === "damageEnd") {
-				trigger.player.storage.fh_manchuang = (trigger.player.storage.fh_manchuang || 0) + 1;
+				const cnt = (trigger.player.storage.fh_manchuang || 0) + 1;
+				trigger.player.storage.fh_manchuang = cnt;
+				trigger.player.storage.fh_manchuang_tag = cnt;
 				trigger.player.addSkill("fh_manchuang_tag");
 				trigger.player.markSkill("fh_manchuang_tag");
 			} else {
@@ -449,8 +487,11 @@ export const realmSkills = {
 		charlotte: true,
 		mark: true,
 		marktext: "蛮",
-		intro: { name: "蛮创", content: "达到 7 个时回合结束立即阵亡" },
-		markcount: (_s, p) => p.storage.fh_manchuang || 0,
+		intro: {
+			name: "蛮创",
+			content: (_s, p) => `当前拥有 ${p.storage.fh_manchuang || 0} 个【蛮创】标记（达到 7 个时回合结束立即阵亡）`,
+			markcount: (_s, p) => p.storage.fh_manchuang || 0,
+		},
 	},
 	fh_boss_manxi: {
 		forced: true,
@@ -478,7 +519,7 @@ export const realmSkills = {
 		forced: true,
 		usable: 1,
 		trigger: { global: "loseAfter" },
-		filter: (e, p) => e.player.side !== p.side && _status.currentPhase !== e.player && e.player.hp > 1 && e.cards?.length > 0,
+		filter: (e, p) => e.player?.isAlive() && e.player.side !== p.side && _status.currentPhase !== e.player && e.player.hp > 1 && e.cards?.length > 0,
 		async content(_e, trigger, player) {
 			await trigger.player.damage({ num: 1, source: player });
 		},
@@ -527,15 +568,19 @@ export const realmSkills = {
 	},
 	fh_boss_bihu: {
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { target: "useCardToBefore", player: "gainAfter", global: "phaseAfter" },
 		filter(event, player, name) {
-			if (name === "gainAfter" || name === "phaseAfter") return true;
+			if (name === "phaseAfter") return Boolean(player.storage.fh_bihu_gained);
+			if (name === "gainAfter") return !player.storage.fh_bihu_gained;
 			return !player.storage.fh_bihu_gained && (event.card?.name === "sha" || (get.tag(event.card, "damage") && !["shuiyanqijunx", "luojing"].includes(event.card?.name)));
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseAfter") player.storage.fh_bihu_gained = false;
 			else if (event.triggername === "gainAfter") player.storage.fh_bihu_gained = true;
 			else {
+				player.logSkill("fh_boss_bihu");
 				trigger.cancel();
 				game.log(player, "【闭户】生效（本回合未获得牌），此牌无效！");
 			}
@@ -554,13 +599,15 @@ export const realmSkills = {
 	fh_boss_jiban: {
 		forced: true,
 		trigger: { player: "damageEnd", source: "damageBegin2" },
-		filter(event, _p, name) {
-			if (name === "damageEnd") return !!event.source;
-			return (event.player?.storage?.fh_jiban_mark || 0) > 0;
+		filter(event, player, name) {
+			if (name === "damageEnd") return event.num > 0 && event.source && event.source !== player && event.source.isAlive();
+			return event.num > 0 && (event.player?.storage?.fh_jiban_mark || 0) > 0;
 		},
 		async content(event, trigger) {
 			if (event.triggername === "damageEnd") {
-				trigger.source.storage.fh_jiban_mark = (trigger.source.storage.fh_jiban_mark || 0) + 1;
+				const cnt = (trigger.source.storage.fh_jiban_mark || 0) + 1;
+				trigger.source.storage.fh_jiban_mark = cnt;
+				trigger.source.storage.fh_jiban_tag = cnt;
 				trigger.source.addSkill("fh_jiban_tag");
 				trigger.source.markSkill("fh_jiban_tag");
 			} else {
@@ -572,16 +619,19 @@ export const realmSkills = {
 		charlotte: true,
 		mark: true,
 		marktext: "绊",
-		intro: { name: "羁绊", content: "受到拥有【羁绊】角色的伤害增加标记数" },
-		markcount: (_s, p) => p.storage.fh_jiban_mark || 0,
+		intro: {
+			name: "羁绊",
+			content: (_s, p) => `当前拥有 ${p.storage.fh_jiban_mark || 0} 个【羁绊】标记，受到拥有【羁绊】角色的伤害 +${p.storage.fh_jiban_mark || 0}`,
+			markcount: (_s, p) => p.storage.fh_jiban_mark || 0,
+		},
 	},
 	fh_boss_chuchu: {
 		forced: true,
 		usable: 3,
 		trigger: { player: "damageBegin4" },
-		filter: e => !!e.source && e.num > 0,
+		filter: (e, p) => e.source && e.source !== p && e.source.isAlive() && e.num > 0,
 		async content(_e, trigger) {
-			if (trigger.source.countCards("he") > 0) {
+			if (trigger.source.isAlive() && trigger.source.countCards("he") > 0) {
 				await trigger.source.chooseToDiscard({ position: "he", forced: true });
 			}
 			if (trigger.num > 1 && Math.random() < 0.5) trigger.cancel();
@@ -615,6 +665,7 @@ export const realmSkills = {
 	fh_boss_nongquan: {
 		forced: true,
 		trigger: { player: "damageEnd" },
+		filter: e => e.num > 0,
 		async content(_e, _t, player) {
 			const enemies = game.filterPlayer(p => p.side !== player.side);
 			if (!enemies.length) return;
@@ -624,7 +675,7 @@ export const realmSkills = {
 				const t = lowest[0];
 				const hs = t.getCards("h");
 				if (hs.length) await t.discard({ cards: hs.slice(0, Math.min(2, hs.length)) });
-				await t.damage({ num: 2, source: player });
+				if (t.isAlive()) await t.damage({ num: 2, source: player });
 			}
 		},
 	},
@@ -664,10 +715,13 @@ export const realmSkills = {
 	},
 	fh_boss_nizhuan: {
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { global: "gameStart", target: "useCardToBefore" },
 		filter(event, player, name) {
 			if (name === "gameStart") return true;
-			return event.player !== player && event.card && get.suit(event.card) !== "none";
+			const suit = event.card ? get.suit(event.card) : "none";
+			return event.player !== player && suit !== "none" && player.storage.fh_nz_suit && suit !== player.storage.fh_nz_suit;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "gameStart") {
@@ -676,6 +730,7 @@ export const realmSkills = {
 			}
 			const suit = get.suit(trigger.card);
 			if (player.storage.fh_nz_suit && suit !== player.storage.fh_nz_suit) {
+				player.logSkill("fh_boss_nizhuan");
 				player.storage.fh_nz_suit = suit;
 				trigger.cancel();
 				game.log(player, "【逆转】生效，此牌无效并切换花色！");
@@ -715,7 +770,14 @@ export const realmSkills = {
 	},
 	fh_boss_bingying: {
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { player: ["useCardAfter", "phaseEnd", "phaseUseBegin"] },
+		filter(_e, player, name) {
+			if (name === "phaseUseBegin") return Boolean(player.storage.fh_by_last || player.storage.fh_by_mark);
+			if (name === "useCardAfter") return _status.currentPhase === player;
+			return (player.storage.fh_by_mark || 0) > 0;
+		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseUseBegin") {
 				player.storage.fh_by_last = null;
@@ -723,6 +785,7 @@ export const realmSkills = {
 			} else if (event.triggername === "useCardAfter" && _status.currentPhase === player) {
 				const t = get.type(trigger.card, "trick");
 				if (player.storage.fh_by_last && player.storage.fh_by_last === t) {
+					player.logSkill("fh_boss_bingying");
 					const pu = trigger.getParent("phaseUse");
 					if (pu) pu.skipped = true;
 				} else {
@@ -733,7 +796,10 @@ export const realmSkills = {
 				const m = player.storage.fh_by_mark;
 				player.storage.fh_by_mark = 0;
 				const t = pickOne(game.filterPlayer(p => p.side !== player.side));
-				if (t) await t.damage({ num: m, source: player });
+				if (t) {
+					player.logSkill("fh_boss_bingying", t);
+					await t.damage({ num: m, source: player });
+				}
 			}
 		},
 	},
@@ -759,7 +825,7 @@ export const realmSkills = {
 	fh_boss_yincang: {
 		forced: true,
 		trigger: { target: "useCardToBefore" },
-		filter: e => e.card?.name === "sha" && !e.card.nature,
+		filter: e => e.card?.name === "sha" && !hasDamageNature(e.card),
 		async content(_e, trigger) {
 			trigger.cancel();
 		},
@@ -767,7 +833,7 @@ export const realmSkills = {
 	fh_boss_duandao: {
 		forced: true,
 		trigger: { global: "phaseJieshuBegin" },
-		filter: (e, p) => e.player.side !== p.side && e.player.getHistory("useCard", u => u.card?.name === "sha").length >= 2,
+		filter: (e, p) => e.player?.isAlive() && e.player.side !== p.side && e.player.getHistory("useCard", u => u.card?.name === "sha").length >= 2,
 		async content(_e, trigger, player) {
 			await trigger.player.damage({ num: 2, source: player });
 		},
@@ -776,13 +842,14 @@ export const realmSkills = {
 	// 15. 丹青境
 	fh_boss_linmo: {
 		trigger: { target: "useCardToTargeted" },
-		filter: (e, p) => e.targets?.length === 1 && (e.card?.name === "sha" || get.type(e.card) === "trick") && p.countCards("h") > 0 && e.player !== p,
+		// 禁止对【临摹】自身回敬的牌再次触发，防止双临摹乒乓死循环
+		filter: (e, p) => e.targets?.length === 1 && e.card?.name !== "wuxie" && (e.card?.name === "sha" || get.type(e.card) === "trick") && e.getParent?.("useCard")?.skill !== "fh_boss_linmo" && p.isAlive() && p.countCards("h") > 0 && e.player && e.player !== p && e.player.isAlive(),
 		async content(_e, trigger, player) {
 			const c = pickOne(player.getCards("h"));
 			if (!c) return;
 			await player.discard({ cards: [c] });
-			if (trigger.player.isAlive() && player.canUse(trigger.card.name, trigger.player, false)) {
-				await player.useCard({ card: { name: trigger.card.name, isCard: true }, targets: [trigger.player] });
+			if (player.isAlive() && trigger.player.isAlive() && player.canUse(trigger.card.name, trigger.player, false)) {
+				await player.useCard({ card: { name: trigger.card.name, isCard: true }, targets: [trigger.player], skill: "fh_boss_linmo" });
 			}
 		},
 	},
@@ -803,7 +870,7 @@ export const realmSkills = {
 	fh_boss_zhanfan: {
 		forced: true,
 		trigger: { player: "damageEnd" },
-		filter: e => e.source && !e.source.getEquip(2) && e.num > 0,
+		filter: (e, p) => e.source && e.source !== p && e.source.isAlive() && !e.source.getEquip(2) && e.num > 0,
 		async content(_e, trigger) {
 			await trigger.source.loseHp(Math.min(trigger.num, 3));
 		},
@@ -855,8 +922,9 @@ export const realmSkills = {
 	fh_boss_shenkai: {
 		forced: true,
 		trigger: { player: "damageEnd" },
+		filter: e => e.num > 0,
 		async content(_e, trigger, player) {
-			if (trigger.source && trigger.source.countCards("he") > 0) {
+			if (trigger.source && trigger.source !== player && trigger.source.isAlive() && trigger.source.countCards("he") > 0) {
 				await trigger.source.chooseToDiscard({ position: "he", selectCard: Math.min(2, trigger.source.countCards("he")), forced: true });
 			}
 			await player.draw(2);
@@ -873,15 +941,21 @@ export const realmSkills = {
 	},
 	fh_boss_ding: {
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { target: "useCardToBefore", player: "damageEnd", global: "phaseAfter" },
 		filter(event, player, name) {
-			if (name === "damageEnd" || name === "phaseAfter") return true;
+			if (name === "phaseAfter") return Boolean(player.storage.fh_ding_hurt);
+			if (name === "damageEnd") return event.num > 0 && !player.storage.fh_ding_hurt;
 			return !player.storage.fh_ding_hurt && event.player !== player;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseAfter") player.storage.fh_ding_hurt = false;
 			else if (event.triggername === "damageEnd") player.storage.fh_ding_hurt = true;
-			else trigger.cancel();
+			else {
+				player.logSkill("fh_boss_ding");
+				trigger.cancel();
+			}
 		},
 	},
 	fh_boss_luanwu_wansha: {
@@ -916,7 +990,7 @@ export const realmSkills = {
 	fh_boss_luanwu_weimu: {
 		forced: true,
 		trigger: { target: "useCardToBefore" },
-		filter: e => e.card && get.color(e.card) === "black",
+		filter: e => e.card && get.color(e.card) === "black" && (get.type(e.card) === "trick" || get.type(e.card) === "basic"),
 		async content(_e, trigger, player) {
 			if (get.type(trigger.card) === "trick") trigger.cancel();
 			else if (get.type(trigger.card) === "basic") await player.draw(1);
@@ -936,13 +1010,13 @@ export const realmSkills = {
 	fh_boss_yinmi: {
 		forced: true,
 		trigger: { player: ["damageBegin4", "damageEnd"] },
-		filter(event, _p, name) {
-			if (name === "damageBegin4") return !event.linked;
-			return !!event.linked;
+		filter(event, player, name) {
+			if (name === "damageBegin4") return !isLinkedDamage(event);
+			return event.num > 0 && isLinkedDamage(event) && player.isAlive();
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "damageBegin4") trigger.cancel();
-			else await player.loseHp(1);
+			else if (player.isAlive()) await player.loseHp(1);
 		},
 	},
 
@@ -958,16 +1032,21 @@ export const realmSkills = {
 	},
 	fh_boss_zhanyong: {
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { player: ["useCard", "phaseAfter"], source: "damageBegin2" },
 		filter(event, player, name) {
-			if (name === "phaseAfter") return true;
+			if (name === "phaseAfter") return (player.storage.fh_zy_cnt || 0) > 0;
 			if (name === "useCard") return event.card?.name === "sha";
-			return event.card?.name === "sha" && (player.storage.fh_zy_cnt || 0) > 0;
+			return event.num > 0 && event.card?.name === "sha" && (player.storage.fh_zy_cnt || 0) > 1;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseAfter") player.storage.fh_zy_cnt = 0;
 			else if (event.triggername === "useCard") player.storage.fh_zy_cnt = (player.storage.fh_zy_cnt || 0) + 1;
-			else trigger.num += Math.max(0, (player.storage.fh_zy_cnt || 1) - 1);
+			else {
+				player.logSkill("fh_boss_zhanyong", trigger.player);
+				trigger.num += Math.max(0, (player.storage.fh_zy_cnt || 1) - 1);
+			}
 		},
 	},
 	fh_boss_taoqian: {

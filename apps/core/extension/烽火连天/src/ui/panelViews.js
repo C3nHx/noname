@@ -130,7 +130,7 @@ export function openSetsModal(run) {
 	const statuses = getSetStatus(run).sort((a, b) => b.activeTiers.length - a.activeTiers.length || b.count - a.count);
 	const body = statuses.map(st =>
 		el("div", { class: "fh-side-card" }, [
-			el("div", { class: "fh-row-between", style: { marginBottom: "6px" } }, [el("div", { class: "fh-row" }, [el("strong", { text: st.name, style: { color: st.color, fontSize: "14px" } }), el("span", { class: "fh-muted", text: `「${st.slogan}」` }), st.hardOnly ? el("span", { class: "fh-tag", text: "困难专属", style: { color: "#c084fc" } }) : null, st.expansion ? el("span", { class: "fh-tag", text: st.expansion, style: { color: "#7dd3fc" } }) : null]), el("span", { text: `已收集 ${st.count}/${st.total}`, style: { fontWeight: "700", color: st.isFull ? "#fbbf24" : "#e5d8be" } })]),
+			el("div", { class: "fh-row-between", style: { marginBottom: "6px", flexWrap: "wrap", gap: "6px" } }, [el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px", minWidth: "0" } }, [el("strong", { text: st.name, style: { color: st.color, fontSize: "14px" } }), el("span", { class: "fh-muted", text: `「${st.slogan}」` }), st.hardOnly ? el("span", { class: "fh-tag", text: "困难专属", style: { color: "#c084fc" } }) : null, st.expansion ? el("span", { class: "fh-tag", text: st.expansion, style: { color: "#7dd3fc" } }) : null]), el("span", { text: `已收集 ${st.count}/${st.total}`, style: { fontWeight: "700", color: st.isFull ? "#fbbf24" : "#e5d8be", whiteSpace: "nowrap" } })]),
 			...st.tiers.map(t => {
 				const need = Math.max(1, t.count - st.reduction);
 				const active = st.count >= need;

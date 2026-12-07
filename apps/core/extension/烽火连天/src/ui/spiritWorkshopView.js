@@ -674,7 +674,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 				: null,
 		]);
 
-		const ctrlBar = el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "8px", marginBottom: "10px" } }, [
+		const ctrlBar = el("div", { class: "fh-row-between fh-ws-ctrlbar", style: { flexWrap: "wrap", gap: "8px", marginBottom: "10px" } }, [
 			el("div", { class: "fh-tabs" }, [
 				el(
 					"button",
@@ -750,6 +750,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 		wrap.appendChild(resBar);
 		wrap.appendChild(ctrlBar);
 
+		wrap.classList.toggle("is-forge", activeTab === "forge");
 		if (activeTab === "forge") {
 			wrap.appendChild(renderForgeView());
 		} else {
@@ -762,6 +763,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 		title: iconText("spirit", "将灵家园 · 养成与锻造室", { size: 18, color: "#fbbf24" }),
 		subtitle: "完整收录 BWIKI 57 个将灵（98 个技能）、五维属性加点与 24 件将灵装备（支持正常通关养成 & 沙盒自由养成）",
 		sceneBg: resolveFirstArtUrl(SCENE_ART.workshop),
+		extraClass: "fh-modal-workshop",
 		body: wrap,
 	});
 }

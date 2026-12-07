@@ -1,3 +1,19 @@
+# C3nHx 1.11.7-c3nhx.10
+
+- 修复「烽火连天」手机横屏 UI 重叠与多皮肤适配问题：
+  - 优化 667×375 / 800×360 / 844×390 横屏及 390×844 竖屏下的地图顶栏、将灵家园双栏、可拖拽折叠单行 HUD 胶囊与展开抽屉边界，确保 HUD、技能栏、确认/结束出牌按钮与场上角色牌零重叠。
+  - 修复弹窗开启时资源按钮遮挡与锦旗 tooltip 裁切问题，拥挤技能栏在十周年/手杀/OL/原版 UI 下均自动双列并排滚动。
+- 全面修复「烽火连天」将灵与装备技能（98 将灵技 + 24 装备技）：
+  - 修复曹婴【伏间】与神吕蒙【攻心】`choosePlayerCard` 单对象具名参数缺失（恢复明牌选牌，兼容十周年 UI 与自用美化；神吕蒙普通/稀有滤红且全黑走 `viewHandcards`）。
+  - 修复曹纯【缮甲】与吕布【无双】`directHit` 未初始化崩溃、曹婴【凌人】改用 `damageBegin2` + `useCardAfter` 兼容【火攻】与多目标自选、神关羽【武魂】/神陆逊【军略】标记计数、独立 `fh_sp_fengyin` 防同名覆盖。
+  - 95+ 概率 `forced` 将灵技与 `fh_equip_affixes` 统一 `silent: true, popup: false` + 命中主动 `logSp` 消除假发动（大乔【流离】/小乔【天香】在 `cost` 前置掷骰）；修复 `turnKey()` 改用 `phase` 事件 ID、弃牌堆检索兼容私人弃牌堆回收、战前实时同步将灵快照及小乔二技能史诗文案错贴。
+- 全面审计并修复「烽火连天」全量战斗技能与伤害结算链（新增共用结算工具 `damageUtils.js`）：
+  - 修复铁索连环传导伤害判断误用不存在的 `event.linked`（改用 `notLink()`），解决龙凤印·凤（`fh_pas_fengyin`）永不触发及谋定境·隐秘（`fh_boss_yinmi`）免疫传导伤彻底打不死的致命问题。
+  - 修复 3 处 `chooseButton` 误传 `dialog` 数组参数（改为 `createDialog`）：危月燕改判（`fh_act_weiyueyan`）、罗盘开局选牌（`fh_pas_luopan`）、伪装套 3 选保留技能（`fh_set_weizhuang_3`）。
+  - 修复关索玫瑰花（`fh_pas_meigui`）女性主将自伤/双玫瑰花互弹死循环与丹青境·临摹（`fh_boss_linmo`）双临摹乒乓递归死循环。
+  - 统一 `reduceDamage` 安全减伤：归零时取消伤害事件，防止多重减伤变为负数回血、写入零点伤害日志、污染 `damage`/`sourceDamage` 历史及误触 `damageSource`；全量 `damageSource`/`damageEnd` 补 `event.num > 0` 防护。
+  - 修复蛮创/羁绊 `markcount` 写错层级导致不显示数字、军令状（`fh_pas_junlingzhuang`）劝降最后敌人未调用 `game.checkResult()`、藤甲/墨宝增伤误置 `damageBegin4`（迁至 `damageBegin3` 并兼容 `fire|thunder` 复合属性）、弃牌回收防强抢敌方手牌并同步私人弃牌堆标记、八阵/凌人兜底技、仁爱套 2 救队友、尸魃/淬火跨回合重置、天狗 2 桃禁选自己、和弦断音清理标记、复活角色清理残留负面状态，以及道具/套装/境域/NPC 概率技与清理分支假发动刷屏。
+
 # C3nHx 1.11.7-c3nhx.9
 
 - 「烽火连天」美术与视觉全面升级（`14` 张原创 progressive JPEG，共 `1.24 MB`，自动打入 `extension-烽火连天` 资源包并完整兼容轻量文字模式零 404 回退）：

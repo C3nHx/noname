@@ -831,8 +831,8 @@ export async function launchBattle(run, battle, startEvent = null) {
 	me.identityShown = true;
 	me.ai.shown = 1;
 	me.init(run.selectedGeneral);
-	// 读取本局锁定的将灵养成快照（兼容旧存档即时生成）
-	const spSnap = run.spiritSnapshot?.spiritId === spirit.id ? run.spiritSnapshot : buildSpiritSnapshot(loadMeta(), spirit.id);
+	// 实时同步当前将灵的最新养成快照（确保局内回将灵家园升级/升阶解锁二技能、换装或切换纯净模式后下一战立即生效）
+	const spSnap = buildSpiritSnapshot(loadMeta(), spirit.id);
 	run.spiritSnapshot = spSnap;
 	me._fhSpiritSnap = spSnap;
 

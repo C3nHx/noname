@@ -3,6 +3,7 @@
 import { lib, game, ui, get, _status } from "noname";
 import { getActiveSetSkillCount, pickOne, randInt, resolveSkillId, rollProb } from "../core/helpers.js";
 import { getPrivatePileState, takeSpecificPrivateCard } from "./privatePile.js";
+import { claimDiscardedCards, cleanRevivedPlayerState, hasDamageNature, isLinkedDamage, reduceDamage } from "./damageUtils.js";
 import { markLimitedUsed } from "./setSkills.js";
 
 function curRun() {
@@ -241,7 +242,7 @@ export const itemSkills = {
 		forced: true,
 		trigger: { player: "phaseZhunbeiBegin" },
 		async content(_e, _t, player) {
-			const pool = ["qinggang", "guanshi", "fangtian", "qinglong", "zhuge", "bagua", "renwang", "baiyin", "chitu", "dilu", "jueying", "dayuan"].filter(n => lib.card[n]);
+			const pool = ["qinggang", "guanshi", "fangtian", "qinglong", "zhuge", "bagua", "renwang", "baiyin", "chitu", "dilu", "jueying", "dayuan", "dawan"].filter(n => lib.card[n]);
 			const name = pickOne(pool);
 			if (!name) return;
 			const card = game.createCard(name, pickOne(["spade", "heart", "club", "diamond"]), randInt(1, 13));
@@ -265,7 +266,7 @@ export const itemSkills = {
 		forced: true,
 		trigger: { source: "damageSource" },
 		filter(event) {
-			return event.card && (get.type(event.card) === "trick" || get.type(event.card) === "delay");
+			return event.num > 0 && event.card && (get.type(event.card) === "trick" || get.type(event.card) === "delay");
 		},
 		async content(_e, _t, player) {
 			await player.gainMaxHp(1);
@@ -274,10 +275,12 @@ export const itemSkills = {
 	fh_act_kuimulang: {
 		charlotte: true,
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { global: "loseHpEnd", source: "damageBegin2" },
 		filter(event, player, name) {
-			if (name === "loseHpEnd") return event.player !== player;
-			return (player.storage.fh_kuimulang?.[event.player?.playerid] || 0) > 0;
+			if (name === "loseHpEnd") return event.player !== player && event.num > 0;
+			return event.num > 0 && (player.storage.fh_kuimulang?.[event.player?.playerid] || 0) > 0;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "loseHpEnd") {
@@ -285,6 +288,7 @@ export const itemSkills = {
 				const pid = trigger.player.playerid;
 				player.storage.fh_kuimulang[pid] = (player.storage.fh_kuimulang[pid] || 0) + 1;
 			} else {
+				player.logSkill("fh_act_kuimulang", trigger.player);
 				trigger.num += player.storage.fh_kuimulang[trigger.player.playerid] || 0;
 			}
 		},
@@ -353,7 +357,7 @@ export const itemSkills = {
 		selectCard: 2,
 		filterCard: card => card.name === "tao",
 		selectTarget: [2, 3],
-		filterTarget: (_c, _p, t) => t.countCards("h") > 0,
+		filterTarget: (_c, p, t) => (t === p ? t.countCards("h") > 2 : t.countCards("h") > 0),
 		async content(event, _t, player) {
 			const ts = event.targets.filter(t => t.isAlive() && t.countCards("h") > 0);
 			if (ts.length < 2) return;
@@ -415,8 +419,8 @@ export const itemSkills = {
 			const pile = getPrivatePileState().pile;
 			const res = await player
 				.chooseButton({
-					prompt: `【危月燕】是否从私人牌堆选 1 张牌代替当前判定牌 ${get.translation(trigger.player.judging?.[0])}？`,
-					dialog: ["选择代替判定的私人牌堆卡牌", pile.slice(0, 24)],
+					createDialog: [`【危月燕】选择代替判定牌 ${get.translation(trigger.player.judging?.[0])} 的私人牌堆卡牌`, pile.slice(0, 24)],
+					forced: false,
 				})
 				.forResult();
 			if (res?.bool && res.links?.[0]) {
@@ -442,7 +446,7 @@ export const itemSkills = {
 		forced: true,
 		trigger: { player: "damageEnd" },
 		filter(event) {
-			return event.card?.name === "sha";
+			return event.num > 0 && event.card?.name === "sha";
 		},
 		async content(_e, _t, player) {
 			if (player.isDamaged()) await player.recover(1);
@@ -502,17 +506,19 @@ export const itemSkills = {
 			return player.countCards("h") < player.hp && event.num > 0;
 		},
 		async content(_e, trigger) {
-			trigger.num--;
+			reduceDamage(trigger, 1);
 		},
 	},
 	fh_act_qilin: {
 		charlotte: true,
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { global: "gainAfter", source: "damageBegin2", player: "phaseAfter" },
 		filter(event, player, name) {
-			if (name === "phaseAfter") return true;
+			if (name === "phaseAfter") return Boolean(player.storage.fh_qilin_turn && Object.keys(player.storage.fh_qilin_turn).length > 0);
 			if (name === "gainAfter") return _status.currentPhase === player && event.player !== player && event.cards?.length > 0;
-			return (player.storage.fh_qilin_turn?.[event.player?.playerid] || 0) > 0;
+			return event.num > 0 && (player.storage.fh_qilin_turn?.[event.player?.playerid] || 0) > 0;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseAfter") {
@@ -522,6 +528,7 @@ export const itemSkills = {
 				const pid = trigger.player.playerid;
 				player.storage.fh_qilin_turn[pid] = (player.storage.fh_qilin_turn[pid] || 0) + trigger.cards.length;
 			} else {
+				player.logSkill("fh_act_qilin", trigger.player);
 				trigger.num += player.storage.fh_qilin_turn[trigger.player.playerid] || 0;
 			}
 		},
@@ -529,14 +536,20 @@ export const itemSkills = {
 	fh_act_wolong: {
 		charlotte: true,
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { player: ["useCard", "respond"], source: "damageBegin2" },
 		filter(event, player, name) {
-			if (name === "damageBegin2") return (player.storage.fh_wolong_bonus || 0) > 0;
+			if (name === "damageBegin2") return event.num > 0 && (player.storage.fh_wolong_bonus || 0) > 0;
 			return event.card && get.color(event.card) === "none";
 		},
 		async content(event, trigger, player) {
-			if (event.triggername === "damageBegin2") trigger.num += player.storage.fh_wolong_bonus || 0;
-			else player.storage.fh_wolong_bonus = (player.storage.fh_wolong_bonus || 0) + 1;
+			if (event.triggername === "damageBegin2") {
+				player.logSkill("fh_act_wolong", trigger.player);
+				trigger.num += player.storage.fh_wolong_bonus || 0;
+			} else {
+				player.storage.fh_wolong_bonus = (player.storage.fh_wolong_bonus || 0) + 1;
+			}
 		},
 	},
 	fh_act_xingrima: {
@@ -560,6 +573,7 @@ export const itemSkills = {
 		charlotte: true,
 		forced: true,
 		trigger: { source: "damageBegin1" },
+		filter: e => e.nature !== "fire",
 		async content(_e, trigger) {
 			trigger.nature = "fire";
 		},
@@ -573,7 +587,8 @@ export const itemSkills = {
 		},
 		async content(_e, trigger, player) {
 			player.storage.fh_yutu_count = (player.storage.fh_yutu_count || 0) + 1;
-			trigger.num *= 1 + player.storage.fh_yutu_count;
+			// 还原“伤害值增加 X 倍”，并限制极端连环下的数值上限防引擎文本溢出
+			trigger.num = Math.min(999, trigger.num * (1 + player.storage.fh_yutu_count));
 		},
 	},
 
@@ -617,7 +632,8 @@ export const itemSkills = {
 			markLimitedUsed(player, "fh_pas_dengxu");
 			const allies = game.dead.filter(d => d.side === player.side);
 			for (const d of allies) {
-				d.revive(Math.min(d.maxHp || 3, 3));
+				d.revive(Math.min(Math.max(1, d.maxHp || 3), 3));
+				cleanRevivedPlayerState(d);
 				await d.draw(3);
 				game.log(player, "发动【七星灯·灯续】，令", d, "重新登场！");
 			}
@@ -637,6 +653,7 @@ export const itemSkills = {
 		charlotte: true,
 		forced: true,
 		trigger: { source: "damageBegin2" },
+		filter: e => e.num > 0 && getActiveSetSkillCount(curRun()) > 0,
 		async content(_e, trigger) {
 			const count = getActiveSetSkillCount(curRun());
 			if (count > 0) trigger.num += count;
@@ -665,7 +682,7 @@ export const itemSkills = {
 				await player.draw(1);
 				trigger.getParent().excluded.add(player);
 				game.log(player, "发动【襁褓】，令", trigger.card, "对自己无效");
-			} else if (trigger.player.countCards("he") > 0) {
+			} else if (trigger.player?.isAlive() && trigger.player.countCards("he") > 0) {
 				await player.discardPlayerCard(trigger.player, "he", [1, 2], false);
 			}
 		},
@@ -729,14 +746,9 @@ export const itemSkills = {
 			event.result = await player.chooseBool({ prompt: `【孟德新书·能臣】是否收回 ${get.translation(trigger.card)} 并摸 1 张牌？` }).forResult();
 		},
 		async content(_e, trigger, player) {
-			const cards = trigger.cards.filter(c => c);
+			// 仅回收仍位于弃牌堆/私人弃牌堆的牌，防止强抢已被他人【奸雄】等获得的牌
+			const cards = claimDiscardedCards(trigger.cards);
 			if (cards.length) {
-				// 若已被私人弃牌堆回收则移出
-				const st = getPrivatePileState();
-				for (const c of cards) {
-					const i = st.discard.indexOf(c);
-					if (i !== -1) st.discard.splice(i, 1);
-				}
 				await player.gain({ cards, animate: "gain2" });
 			}
 			await player.draw(1);
@@ -748,6 +760,7 @@ export const itemSkills = {
 				forced: true,
 				silent: true,
 				trigger: { source: "damageSource" },
+				filter: e => e.num > 0,
 				async content(_e, trigger) {
 					const p = trigger.getParent("useCard");
 					if (p) p._fhDealtDamage = true;
@@ -767,11 +780,16 @@ export const itemSkills = {
 	fh_pas_fuqin: {
 		charlotte: true,
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { source: "damageSource" },
-		filter: e => e.nature === "fire",
+		filter: e => e.num > 0 && hasDamageNature(e, "fire"),
 		async content(_e, _t, player) {
-			for (const t of game.filterPlayer(p => p.side !== player.side)) {
-				if (t.isAlive() && prob(50)) await t.loseHp(1);
+			const hits = game.filterPlayer(p => p.side !== player.side && p.isAlive() && prob(50));
+			if (!hits.length) return;
+			player.logSkill("fh_pas_fuqin", hits);
+			for (const t of hits) {
+				if (t.isAlive()) await t.loseHp(1);
 			}
 		},
 	},
@@ -807,14 +825,16 @@ export const itemSkills = {
 	fh_pas_xinjian: {
 		charlotte: true,
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { global: "phaseDiscardBegin" },
-		filter: (e, p) => e.player !== p && e.player.side !== p.side,
-		async content(_e, trigger) {
-			if (prob(60)) {
-				trigger.player.storage.fh_xinjian_debuff = (trigger.player.storage.fh_xinjian_debuff || 0) + 2;
-				trigger.player.addSkill("fh_xinjian_mod");
-				game.log(trigger.player, "受【张恭的信】影响，手牌上限永久 -2");
-			}
+		filter: (e, p) => e.player !== p && e.player.side !== p.side && e.player.isAlive(),
+		async content(_e, trigger, player) {
+			if (!prob(60)) return;
+			player.logSkill("fh_pas_xinjian", trigger.player);
+			trigger.player.storage.fh_xinjian_debuff = (trigger.player.storage.fh_xinjian_debuff || 0) + 2;
+			trigger.player.addSkill("fh_xinjian_mod");
+			game.log(trigger.player, "受【张恭的信】影响，手牌上限永久 -2");
 		},
 	},
 	fh_xinjian_mod: {
@@ -840,7 +860,7 @@ export const itemSkills = {
 		trigger: { global: "gameStart", source: "damageSource" },
 		filter(event, player, name) {
 			if (name === "gameStart") return true;
-			return event.player?.storage?.fh_kui_mark > 0 && event.player.isAlive();
+			return event.num > 0 && event.player?.storage?.fh_kui_mark > 0 && event.player.isAlive();
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "gameStart") {
@@ -865,26 +885,30 @@ export const itemSkills = {
 		charlotte: true,
 		limited: true,
 		trigger: { global: "drawAfter" },
-		filter: (e, p) => e.player !== p && e.bottom,
+		filter: (e, p) => e.player !== p && e.player?.isAlive() && e.bottom,
 		async cost(event, trigger, player) {
 			event.result = await player.chooseBool({ prompt: `【虎痴（限定技）】对从牌堆底摸牌的 ${get.translation(trigger.player)} 造成 ${trigger.player.hp} 点伤害？` }).forResult();
 		},
 		async content(_e, trigger, player) {
 			markLimitedUsed(player, "fh_pas_huchi");
-			await trigger.player.damage({ num: Math.max(1, trigger.player.hp), source: player });
+			if (trigger.player?.isAlive()) {
+				await trigger.player.damage({ num: Math.max(1, trigger.player.hp), source: player });
+			}
 		},
 	},
 	fh_pas_xupao: {
 		charlotte: true,
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { player: "damageBegin4" },
 		filter: e => e.num > 0,
 		async content(_e, trigger, player) {
-			if (prob(50)) {
-				trigger.cancel();
-				await player.loseHp(1);
-				game.log(player, "触发【曹操的须袍】，防止伤害改为失去 1 点体力");
-			}
+			if (!prob(50)) return;
+			player.logSkill("fh_pas_xupao");
+			trigger.cancel();
+			await player.loseHp(1);
+			game.log(player, "触发【曹操的须袍】，防止伤害改为失去 1 点体力");
 		},
 	},
 	fh_pas_bigan: {
@@ -898,11 +922,13 @@ export const itemSkills = {
 	fh_pas_duandao: {
 		charlotte: true,
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { global: ["useCardToTargeted", "phaseJieshuBegin", "phaseBegin"] },
 		filter(event, player, name) {
-			if (name === "phaseBegin") return true;
+			if (name === "phaseBegin") return (event.player?.storage?.fh_used_on_me || 0) > 0;
 			if (name === "useCardToTargeted") return event.target === player && event.player !== player && _status.currentPhase === event.player;
-			return event.player !== player && (event.player.storage.fh_used_on_me || 0) > 0;
+			return event.player !== player && event.player?.isAlive() && (event.player.storage.fh_used_on_me || 0) > 0;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseBegin") {
@@ -913,6 +939,7 @@ export const itemSkills = {
 				const x = trigger.player.storage.fh_used_on_me || 0;
 				trigger.player.storage.fh_used_on_me = 0;
 				if (x > 0 && trigger.player.isAlive()) {
+					player.logSkill("fh_pas_duandao", trigger.player);
 					await trigger.player.damage({ num: x, source: player });
 				}
 			}
@@ -932,7 +959,8 @@ export const itemSkills = {
 			const gNum = get.number(parent.card);
 			for (const c of trigger.cards) {
 				if (get.suit(c) === gSuit) {
-					await player.gain({ cards: [c], animate: "gain2" });
+					const live = claimDiscardedCards([c]);
+					if (live.length) await player.gain({ cards: live, animate: "gain2" });
 					if (trigger.player.isAlive()) await trigger.player.damage({ num: 1, source: player });
 				}
 				if (get.number(c) === gNum) {
@@ -947,27 +975,35 @@ export const itemSkills = {
 	fh_pas_meigui: {
 		charlotte: true,
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { player: "damageBegin4" },
-		filter: e => e.source && e.source.sex === "female" && e.num > 0,
+		// 排除自伤与本技能自身造成的反伤，杜绝女性主将自伤或双玫瑰花无限递归
+		filter: (e, p) => e.source && e.source !== p && e.source.sex === "female" && e.num > 0 && e.getParent?.()?.name !== "fh_pas_meigui",
 		async content(_e, trigger, player) {
-			if (prob(50)) {
-				trigger.num--;
-				if (trigger.source.isAlive()) await trigger.source.damage({ num: 1, source: player });
-			}
+			if (!prob(50)) return;
+			player.logSkill("fh_pas_meigui", trigger.source);
+			reduceDamage(trigger, 1);
+			if (trigger.source.isAlive()) await trigger.source.damage({ num: 1, source: player });
 		},
 	},
 	fh_pas_jiaoweiqin: {
 		charlotte: true,
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { player: "useCard" },
-		filter: (e, p) => e.card && get.suit(e.card) === "spade" && e.targets?.some(t => t !== p && t.countCards("h") > 0),
+		filter: (e, p) => e.card && get.suit(e.card) === "spade" && e.targets?.some(t => t !== p && t.isAlive() && t.countCards("h") > 0),
 		async content(_e, trigger, player) {
 			if (!prob(50)) return;
-			const ts = trigger.targets.filter(t => t !== player && t.countCards("h") > 0);
+			const ts = trigger.targets.filter(t => t !== player && t.isAlive() && t.countCards("h") > 0);
 			const target = pickOne(ts);
 			if (!target) return;
 			const c = pickOne(target.getCards("h"));
-			if (c) await player.gain({ cards: [c], source: target, animate: "gain2" });
+			if (c) {
+				player.logSkill("fh_pas_jiaoweiqin", target);
+				await player.gain({ cards: [c], source: target, animate: "gain2" });
+			}
 		},
 	},
 	fh_pas_junlingzhuang: {
@@ -986,11 +1022,12 @@ export const itemSkills = {
 		async content(event, _t, player) {
 			const rate = 5 + (player.storage.fh_jlz_bonus || 0);
 			const target = event.targets[0];
-			if (prob(rate)) {
+			if (target?.isAlive() && prob(rate)) {
 				target.side = player.side;
 				target.identity = "zhong";
 				target.setIdentity("降");
 				game.log(player, "【军令状】成功劝降", target, "！");
+				if (typeof game.checkResult === "function") game.checkResult();
 			} else {
 				player.storage.fh_jlz_bonus = (player.storage.fh_jlz_bonus || 0) + 5;
 				await player.loseHp(1);
@@ -1003,7 +1040,7 @@ export const itemSkills = {
 		trigger: { player: "damageBegin4" },
 		filter: (e, p) => e.num > 0 && hasJudgeCardOrEdict(p),
 		async content(_e, trigger) {
-			trigger.num--;
+			reduceDamage(trigger, 1);
 		},
 	},
 	fh_pas_mianliu: {
@@ -1052,7 +1089,7 @@ export const itemSkills = {
 		charlotte: true,
 		forced: true,
 		trigger: { source: "damageBegin2" },
-		filter: e => !!e.linked,
+		filter: e => e.num > 0 && isLinkedDamage(e),
 		async content(_e, trigger) {
 			trigger.num++;
 		},
@@ -1061,7 +1098,7 @@ export const itemSkills = {
 		charlotte: true,
 		forced: true,
 		trigger: { source: "damageBegin2" },
-		filter: e => e.nature === "fire",
+		filter: e => e.num > 0 && hasDamageNature(e, "fire"),
 		async content(_e, trigger) {
 			trigger.num++;
 		},
@@ -1070,7 +1107,7 @@ export const itemSkills = {
 		charlotte: true,
 		forced: true,
 		trigger: { source: "damageBegin2" },
-		filter: e => e.player?.isLinked?.(),
+		filter: e => e.num > 0 && e.player?.isLinked?.(),
 		async content(_e, trigger) {
 			trigger.num++;
 		},
@@ -1078,16 +1115,20 @@ export const itemSkills = {
 	fh_pas_luopan: {
 		charlotte: true,
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { global: "gameStart" },
+		filter: () => getPrivatePileState().pile.length > 0,
 		async content(_e, _t, player) {
 			if (!prob(50)) return;
 			const pile = getPrivatePileState().pile;
 			if (!pile.length) return;
+			player.logSkill("fh_pas_luopan");
 			const res = await player
 				.chooseButton({
-					prompt: "【罗盘】触发！从私人牌堆选择至多 2 张牌加入手牌",
-					dialog: ["选择加入手牌的卡牌", pile.slice(0, 30)],
+					createDialog: ["【罗盘】触发！从私人牌堆选择至多 2 张牌加入手牌", pile.slice(0, 30)],
 					selectButton: [1, Math.min(2, pile.length)],
+					forced: false,
 				})
 				.forResult();
 			if (res?.bool && res.links?.length) {
@@ -1100,6 +1141,10 @@ export const itemSkills = {
 		charlotte: true,
 		forced: true,
 		trigger: { source: "damageBegin2" },
+		filter(e, player) {
+			if (e.num <= 0) return false;
+			return game.hasPlayer(x => x.side === player.side && x.countCards("e", c => ["equip3", "equip4", "equip6"].includes(get.subtype(c))) > 0);
+		},
 		async content(_e, trigger, player) {
 			let mounts = 0;
 			for (const p of game.filterPlayer(x => x.side === player.side)) {
@@ -1122,6 +1167,10 @@ export const itemSkills = {
 		charlotte: true,
 		forced: true,
 		trigger: { player: ["phaseUseBegin", "phaseEnd"] },
+		filter(_e, player, name) {
+			if (name === "phaseUseBegin") return player.hp > 1;
+			return (player.storage.fh_langmao_lost || 0) > 0 && player.isAlive();
+		},
 		async content(event, _t, player) {
 			if (event.triggername === "phaseUseBegin") {
 				const lose = Math.max(0, player.hp - 1);
@@ -1137,23 +1186,28 @@ export const itemSkills = {
 	fh_pas_yupao: {
 		charlotte: true,
 		forced: true,
+		silent: true,
+		popup: false,
 		trigger: { player: ["loseAfter", "phaseAfter"], source: "damageBegin2" },
 		filter(event, player, name) {
-			if (name === "phaseAfter") return true;
+			if (name === "phaseAfter") return (player.storage.fh_yupao_turn || 0) > 0;
 			if (name === "loseAfter") return _status.currentPhase === player && event.getParent("phaseUse")?.player === player && event.type === "discard" && event.cards?.length > 0;
-			return (player.storage.fh_yupao_turn || 0) > 0;
+			return event.num > 0 && (player.storage.fh_yupao_turn || 0) > 0;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseAfter") player.storage.fh_yupao_turn = 0;
 			else if (event.triggername === "loseAfter") player.storage.fh_yupao_turn = (player.storage.fh_yupao_turn || 0) + 1;
-			else trigger.num += player.storage.fh_yupao_turn || 0;
+			else {
+				player.logSkill("fh_pas_yupao", trigger.player);
+				trigger.num += player.storage.fh_yupao_turn || 0;
+			}
 		},
 	},
 	fh_pas_zhiti: {
 		charlotte: true,
 		forced: true,
 		trigger: { player: "gainAfter" },
-		filter: (e, p) => _status.currentPhase === p && e.source && e.source !== p && e.cards?.length > 0,
+		filter: (e, p) => _status.currentPhase === p && e.source && e.source !== p && e.source.isAlive() && e.cards?.length > 0,
 		async content(_e, trigger) {
 			trigger.source.addTempSkill("fh_no_tao", "phaseAfter");
 		},
@@ -1180,11 +1234,15 @@ export const itemSkills = {
 	fh_pas_tengjia: {
 		charlotte: true,
 		forced: true,
-		trigger: { player: "damageBegin4" },
-		filter: e => (e.card?.name === "sha" && !e.nature) || e.nature === "fire",
-		async content(_e, trigger) {
-			if (trigger.nature === "fire") trigger.num++;
-			else if (trigger.num > 0) trigger.num--;
+		// 火伤增伤置入 damageBegin3（与本体 tengjia2 对齐），普通杀减伤保留在 damageBegin4
+		trigger: { player: ["damageBegin3", "damageBegin4"] },
+		filter(e, _p, name) {
+			if (name === "damageBegin3") return hasDamageNature(e, "fire");
+			return e.card?.name === "sha" && !hasDamageNature(e) && e.num > 0;
+		},
+		async content(event, trigger) {
+			if (event.triggername === "damageBegin3") trigger.num++;
+			else reduceDamage(trigger, 1);
 		},
 	},
 	fh_pas_yanzhao: {
@@ -1198,18 +1256,25 @@ export const itemSkills = {
 	},
 	fh_pas_hue: {
 		charlotte: true,
+		silent: true,
+		popup: false,
 		trigger: { global: "dieAfter" },
-		filter: (_e, p) => game.hasPlayer(t => t.side !== p.side),
-		async content(_e, _t, player) {
+		filter: (_e, p) => game.hasPlayer(t => t.side !== p.side && t.isAlive()),
+		async cost(event, _t, player) {
+			// 先掷骰，命中再询问玩家选目标，避免空点
 			if (!prob(50)) return;
-			const res = await player
+			event.result = await player
 				.chooseTarget({
-					prompt: "【许贡的护额】选择一名敌方角色进入业仇状态（其下个回合结束时起每回合失去 1 点体力）",
-					filterTarget: (_c, p, t) => t.side !== p.side,
+					prompt: "【许贡的护额】触发！选择一名敌方角色进入业仇状态（每回合结束失去 1 点体力）",
+					filterTarget: (_c, p, t) => t.side !== p.side && t.isAlive(),
 				})
 				.forResult();
-			if (res?.bool && res.targets?.[0]) {
-				res.targets[0].addSkill("fh_yechou_debuff");
+		},
+		async content(event, _t, player) {
+			const target = event.targets?.[0];
+			if (target?.isAlive()) {
+				player.logSkill("fh_pas_hue", target);
+				target.addSkill("fh_yechou_debuff");
 			}
 		},
 	},
@@ -1258,7 +1323,7 @@ export const itemSkills = {
 		forced: true,
 		priority: -5, // 在基础加伤后翻倍，还原 BWIKI“吃所有增伤加成”
 		trigger: { source: "damageBegin3" },
-		filter: e => e.nature === "thunder" && e.num > 0,
+		filter: e => hasDamageNature(e, "thunder") && e.num > 0,
 		async content(_e, trigger) {
 			trigger.num *= 2;
 		},
@@ -1273,14 +1338,11 @@ export const itemSkills = {
 			return parent && parent.getParent()?.name !== "phaseDiscard";
 		},
 		async content(_e, trigger, player) {
-			const cards = trigger.cards.slice();
-			const st = getPrivatePileState();
-			for (const c of cards) {
-				const i = st.discard.indexOf(c);
-				if (i !== -1) st.discard.splice(i, 1);
-			}
-			await player.gain({ cards, animate: "gain2" });
-			game.log(player, "触发【张妈的作业本】，收回了弃置的 ", cards.length, " 张牌！");
+			// 仅回收仍在弃牌堆/私人弃牌堆中的卡牌并同步标记，不强抢他人手牌
+			const live = claimDiscardedCards(trigger.cards);
+			if (!live.length) return;
+			await player.gain({ cards: live, animate: "gain2" });
+			game.log(player, "触发【张妈的作业本】，收回了弃置的 ", live.length, " 张牌！");
 		},
 	},
 	fh_pas_hudiejie: {
@@ -1295,17 +1357,22 @@ export const itemSkills = {
 	fh_pas_zitie: {
 		charlotte: true,
 		forced: true,
-		trigger: { global: ["loseAfter", "judgeAfter"] },
+		silent: true,
+		popup: false,
+		trigger: { global: ["loseAfter", "judgeEnd"] },
 		filter(event, player, name) {
 			if (event.player === player) return false;
-			if (name === "judgeAfter") return event.result?.card && get.suit(event.result.card) === "spade";
+			if (name === "judgeEnd") return event.result?.card && get.suit(event.result.card) === "spade" && get.position(event.result.card, true) === "o";
 			return event.type === "discard" && event.cards?.some(c => get.suit(c) === "spade");
 		},
 		async content(event, trigger, player) {
 			if (!prob(50)) return;
-			const cards = event.triggername === "judgeAfter" ? [trigger.result.card] : trigger.cards.filter(c => get.suit(c) === "spade");
-			const live = cards.filter(c => get.position(c) === "d");
-			if (live.length) await player.gain({ cards: live, animate: "gain2" });
+			const cards = event.triggername === "judgeEnd" ? [trigger.result.card] : trigger.cards.filter(c => get.suit(c) === "spade");
+			const live = claimDiscardedCards(cards, { allowOrdering: event.triggername === "judgeEnd" });
+			if (live.length) {
+				player.logSkill("fh_pas_zitie");
+				await player.gain({ cards: live, animate: "gain2" });
+			}
 		},
 	},
 
@@ -1361,7 +1428,7 @@ export const itemSkills = {
 		trigger: { player: "damageBegin4" },
 		filter: e => e.num > 0,
 		async content(_e, trigger) {
-			trigger.num--;
+			reduceDamage(trigger, 1);
 		},
 	},
 	fh_buf_jiuding_lo: {
@@ -1371,7 +1438,7 @@ export const itemSkills = {
 		trigger: { player: "damageBegin4" },
 		filter: e => e.num > 0,
 		async content(_e, trigger) {
-			trigger.num--;
+			reduceDamage(trigger, 1);
 		},
 	},
 	fh_buf_taiqing_hi: {
@@ -1434,8 +1501,30 @@ export const itemSkills = {
 		trigger: { player: "useCardToPlayered" },
 		filter: e => e.isFirstTarget && (e.card?.name === "sha" || get.tag(e.card, "damage")),
 		async content(_e, trigger, player) {
-			trigger.getParent().baseDamage = (trigger.getParent().baseDamage || 1) + 1;
+			// 在 useCard 父事件打标记并由 damageBegin2 消费，确保兼容【火攻】等不读取 baseDamage 的牌
+			const useEvt = trigger.getParent("useCard");
+			if (useEvt) useEvt._fhFbLingrenBonus = (useEvt._fhFbLingrenBonus || 0) + 1;
 			await player.draw(1);
+		},
+		group: "fh_fb_lingren_dmg",
+		subSkill: {
+			dmg: {
+				charlotte: true,
+				forced: true,
+				silent: true,
+				trigger: { source: "damageBegin2", player: "useCardAfter" },
+				filter(e, _p, name) {
+					if (name === "useCardAfter") return Boolean(e._fhFbLingrenBonus);
+					return e.num > 0 && (e.getParent("useCard")?._fhFbLingrenBonus || 0) > 0;
+				},
+				async content(event, trigger) {
+					if (event.triggername === "useCardAfter") {
+						delete trigger._fhFbLingrenBonus;
+					} else {
+						trigger.num += trigger.getParent("useCard")._fhFbLingrenBonus || 0;
+					}
+				},
+			},
 		},
 	},
 	fh_fb_xionghuo: {
@@ -1476,13 +1565,16 @@ export const itemSkills = {
 	fh_fb_bazhen: {
 		charlotte: true,
 		trigger: { player: ["chooseToRespondBegin", "chooseToUseBegin"] },
-		filter: (e, p) => !p.getEquip(2) && e.filterCard({ name: "shan" }, p, e),
+		filter: (e, p) => !e.responded && !e.fh_fb_bazhen && !p.getEquip(2) && typeof e.filterCard === "function" && e.filterCard({ name: "shan", isCard: true }, p, e),
 		async cost(event, _t, player) {
 			event.result = await player.chooseBool({ prompt: "【八阵】是否判定视为打出/使用【闪】？" }).forResult();
 		},
 		async content(_e, trigger, player) {
+			trigger.fh_fb_bazhen = true;
 			const res = await player.judge(c => (get.color(c) === "red" ? 2 : 0)).forResult();
 			if (res.color === "red") {
+				trigger.untrigger();
+				trigger.set("responded", true);
 				trigger.result = { bool: true, card: { name: "shan", isCard: true }, cards: [] };
 			}
 		},
@@ -1526,7 +1618,8 @@ export const itemSkills = {
 			while (true) {
 				const res = await player.judge(c => (get.color(c) === "black" ? 2 : 0)).forResult();
 				if (res.color === "black" && res.card) {
-					await player.gain({ cards: [res.card], animate: "gain2" });
+					const live = claimDiscardedCards([res.card], { allowOrdering: true });
+					if (live.length) await player.gain({ cards: live, animate: "gain2" });
 					const again = await player.chooseBool({ prompt: "【洛神】是否继续判定？" }).forResult();
 					if (!again.bool) break;
 				} else break;
@@ -1590,6 +1683,8 @@ export const itemTranslate = {
 	fh_pas_yajiao: "涯角",
 	fh_pas_bianzi: "鞭击",
 	fh_pas_xinjian: "信笺",
+	fh_xinjian_mod: "信笺",
+	fh_xinjian_mod_info: "受【张恭的信】影响，手牌上限永久减少。",
 	fh_pas_pifeng: "披风",
 	fh_pas_mianju: "傀面",
 	fh_kui_tag: "傀",

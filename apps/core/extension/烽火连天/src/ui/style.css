@@ -1,5 +1,32 @@
 /* 「烽火连天」独立样式表（全 .fh-* 命名空间，隔离无名杀全局 div{position:absolute;display:inline-block;transition:all 0.5s} 与文字模式 background-image:none!important） */
 
+:root {
+	--fh-safe-t: env(safe-area-inset-top, 0px);
+	--fh-safe-r: env(safe-area-inset-right, 0px);
+	--fh-safe-b: env(safe-area-inset-bottom, 0px);
+	--fh-safe-l: env(safe-area-inset-left, 0px);
+}
+
+/* 探索层与弹窗层激活时自动避让原生 #resource-packs-button，避免遮挡顶栏与弹窗关闭按钮 */
+html.fh-overlay-mode #resource-packs-button {
+	top: auto !important;
+	bottom: max(8px, env(safe-area-inset-bottom, 8px)) !important;
+	right: max(8px, env(safe-area-inset-right, 8px)) !important;
+	padding: 3px 10px !important;
+	font-size: 11px !important;
+	border-radius: 999px !important;
+	background: rgba(24, 19, 15, 0.88) !important;
+	color: #f3d28e !important;
+	border-color: rgba(212, 170, 96, 0.5) !important;
+	z-index: 520 !important;
+	opacity: 0.78;
+}
+
+html.fh-modal-open #resource-packs-button {
+	opacity: 0 !important;
+	pointer-events: none !important;
+}
+
 /* 特异性 (0,1,0)：严格高于 layout.css 裸标签 (0,0,1)，且位于文件最前，不覆盖后续任何 .fh-* 规则 */
 :is(.fh-root, .fh-modal-backdrop, .fh-hud, .fh-toast-box),
 :is(.fh-root, .fh-modal-backdrop, .fh-hud, .fh-toast-box) :where(*) {
@@ -830,18 +857,136 @@ html[data-resource-mode="text"] .fh-hero h1 {
 	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
 }
 
-/* 战斗内 HUD：限定左上角安全宽度，避免横跨遮挡顶部中央敌将头像 */
+/* 战斗内 HUD：桌面宽屏默认左上展开；手机横屏与多人局默认折叠为单行智能避让胶囊（挂载于 html 避免 body transform 错位） */
 .fh-hud {
 	position: fixed;
-	top: 8px;
-	left: 10px;
+	top: calc(46px + env(safe-area-inset-top, 0px));
+	left: max(10px, env(safe-area-inset-left, 10px));
 	max-width: min(41vw, 520px);
-	z-index: 45;
+	z-index: 120;
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
 	gap: 4px 5px;
 	pointer-events: auto;
+	font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.fh-hud-drawer {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px 5px;
+}
+
+.fh-hud-pill {
+	display: none;
+	align-items: center;
+	gap: 4px;
+	height: 24px;
+	padding: 0 9px;
+	border-radius: 999px;
+	background: rgba(20, 14, 10, 0.9);
+	border: 1px solid rgba(245, 200, 115, 0.68);
+	color: #fdecc8;
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	box-shadow: 0 3px 12px rgba(0, 0, 0, 0.6);
+	backdrop-filter: blur(4px);
+	touch-action: none;
+}
+
+.fh-hud-pill.warn {
+	border-color: #f87171;
+	background: rgba(127, 29, 29, 0.94);
+	color: #fee2e2;
+}
+
+.fh-hud-pill-dot {
+	font-size: 10px;
+	line-height: 1;
+}
+
+.fh-hud-pill-arrow {
+	font-size: 10px;
+	color: #f5c96e;
+	margin-left: 1px;
+}
+
+.fh-hud-pill-chord {
+	padding: 1px 4px;
+	border-radius: 999px;
+	background: rgba(109, 40, 217, 0.92);
+	border: 1px solid #d8b4fe;
+	color: #f5f3ff;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 1.1;
+}
+
+/* 紧凑胶囊模式（手机横屏 / 窄屏 / 5人及以上多人局） */
+.fh-hud.is-compact {
+	display: inline-flex;
+	flex-wrap: nowrap;
+	right: auto !important;
+	bottom: auto !important;
+	width: auto !important;
+	max-width: none !important;
+	padding: 0;
+	gap: 0;
+}
+
+.fh-hud.is-compact .fh-hud-pill {
+	display: inline-flex;
+}
+
+.fh-hud.is-compact.is-dragging .fh-hud-pill {
+	border-color: #fde047;
+	box-shadow:
+		0 0 0 2px rgba(250, 204, 21, 0.35),
+		0 6px 18px rgba(0, 0, 0, 0.72);
+	cursor: grabbing;
+}
+
+.fh-hud.is-compact .fh-hud-drawer {
+	display: none;
+	position: absolute;
+	top: calc(100% + 5px);
+	left: 0;
+	padding: 8px;
+	border-radius: 10px;
+	background: rgba(18, 13, 10, 0.95);
+	border: 1px solid rgba(235, 190, 108, 0.65);
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.8);
+	backdrop-filter: blur(6px);
+	gap: 5px;
+	z-index: 125;
+}
+
+.fh-hud.is-compact.is-expanded {
+	z-index: 220;
+}
+
+.fh-hud.is-compact.is-expanded .fh-hud-drawer {
+	display: flex;
+}
+
+.fh-hud.is-compact .fh-hud-collapse-btn {
+	display: none;
+}
+
+.fh-hud-chip.danger-chip {
+	border-color: rgba(248, 113, 113, 0.55);
+	color: #fecaca;
+}
+
+.fh-hud-chip.subtle {
+	border-color: rgba(212, 170, 96, 0.28);
+	color: #cbbba0;
+	background: rgba(255, 255, 255, 0.06);
 }
 
 .fh-hud-chip {
@@ -1153,15 +1298,13 @@ html[data-resource-mode="text"] .fh-hero h1 {
 	touch-action: manipulation;
 }
 
-/* 战斗内 HUD：紧贴原生 #system 顶部按钮栏下方，避免遮挡暂停/托管/菜单按钮与敌将立绘 */
-.fh-hud {
+/* 战斗内 HUD：桌面展开态保持紧贴原生 #system 下方；紧凑胶囊态由 JS 智能定位 */
+.fh-hud:not(.is-compact) {
 	top: calc(46px + env(safe-area-inset-top, 0px));
 	left: max(10px, env(safe-area-inset-left, 10px));
 	right: max(84px, env(safe-area-inset-right, 84px));
-	z-index: 80;
 	width: auto;
 	height: auto;
-	font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 
 /* 大厅/地图的 h2 在窄屏下自动换行，避免按钮溢出 */
@@ -1789,79 +1932,342 @@ html[data-resource-mode="text"] .fh-playcard-art {
 	}
 }
 
-/* 手机横屏（宽>=600 但高<=460）：左右分栏压缩，确保地图和按钮一屏可见 */
-@media (max-height: 460px) and (min-width: 600px) {
+/* 手机横屏（高 <= 520 且宽 >= 560，覆盖 667×375 / 740×360 / 800×360 / 844×390 / 915×412 及 980×453 虚拟视口） */
+@media (max-height: 520px) and (min-width: 560px) {
+	.fh-hide-mobile {
+		display: none !important;
+	}
+	/* 禁用触屏横屏下悬停误触发锦旗 tooltip，改为点击开关 + fixed 定位避免被横滑顶栏裁切 */
+	.fh-banner-flag:hover:not(.open) .fh-banner-tooltip {
+		display: none;
+	}
+	.fh-banner-tooltip {
+		position: fixed;
+		min-width: 240px;
+		max-width: min(330px, calc(100vw - 16px));
+		padding: 8px 10px;
+		font-size: 11px;
+		line-height: 1.5;
+		z-index: 560;
+	}
 	.fh-topbar {
-		padding: 4px 10px;
-		gap: 4px 8px;
+		padding: 3px 8px;
+		gap: 4px 6px;
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		overflow-y: hidden;
+		-webkit-overflow-scrolling: touch;
+		scrollbar-width: none;
+	}
+	.fh-topbar::-webkit-scrollbar {
+		display: none;
+	}
+	.fh-top-group {
+		flex-wrap: nowrap;
+		flex-shrink: 0;
+		gap: 4px;
+	}
+	.fh-map-topbar .fh-banner-realm {
+		display: none;
 	}
 	.fh-stat-pill {
-		padding: 2px 8px;
+		padding: 2px 7px;
 		font-size: 11px;
+		gap: 3px;
+		flex-shrink: 0;
 	}
 	.fh-banner-flag {
-		padding: 3px 10px;
-		font-size: 12px;
+		padding: 2px 8px;
+		font-size: 11px;
+		gap: 4px;
+		white-space: nowrap;
+		flex-shrink: 0;
 	}
 	.fh-align-box {
 		padding: 2px 6px;
-		font-size: 11px;
-		gap: 6px;
+		font-size: 10.5px;
+		gap: 4px;
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+	.fh-align-bar {
+		display: none !important;
 	}
 	.fh-btn.sm {
-		padding: 3px 8px;
+		padding: 2px 7px;
 		font-size: 11px;
+		gap: 3px;
+		flex-shrink: 0;
+	}
+	/* 显式恢复左右分栏，彻底消除与 @media (max-width: 820px) 竖屏规则的冲突 */
+	.fh-main {
+		flex-direction: row !important;
 	}
 	.fh-map-stage {
-		padding: 6px;
+		padding: 4px 6px;
+		justify-content: center;
+		min-width: 0;
 	}
 	.fh-realm-subtitle {
-		margin-bottom: 4px;
-		padding: 2px 10px;
-		font-size: 11px;
+		margin-bottom: 3px;
+		padding: 1px 10px;
+		font-size: 10.5px;
+		line-height: 1.35;
+		max-width: 100%;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.fh-grid {
-		gap: 4px;
-		padding: 6px;
+		gap: 3px;
+		padding: 5px;
+		border-radius: 10px;
 	}
+	/* 按真实地图行数动态等比计算格子尺寸，简单 5×6 至困难 7×8 均可一屏完整展示 */
 	.fh-cell {
-		width: clamp(36px, 10vh, 52px);
-		height: clamp(36px, 10vh, 52px);
+		width: clamp(30px, calc((100vh - 96px) / var(--fh-map-rows, 5) - 3px), 52px);
+		height: clamp(30px, calc((100vh - 96px) / var(--fh-map-rows, 5) - 3px), 52px);
+		border-radius: 7px;
+		gap: 1px;
 	}
 	.fh-cell-icon {
-		font-size: 14px;
+		font-size: 13px;
 	}
 	.fh-cell-icon .fh-svg-icon {
-		width: 15px !important;
-		height: 15px !important;
+		width: 14px !important;
+		height: 14px !important;
 	}
 	.fh-cell-portrait {
+		width: 18px;
+		height: 18px;
+	}
+	.fh-cell-portrait.boss {
 		width: 20px;
 		height: 20px;
 	}
-	.fh-cell-portrait.boss {
-		width: 22px;
-		height: 22px;
-	}
 	.fh-cell-label {
-		font-size: 9px;
+		font-size: 8.5px;
+		line-height: 1.05;
+	}
+	.fh-cell-badge,
+	.fh-cell-player-pin {
+		font-size: 8px;
+		padding: 0 3px;
+		top: 1px;
 	}
 	.fh-sidebar {
-		width: 220px;
-		padding: 6px 8px;
-		gap: 6px;
+		width: clamp(172px, 25vw, 224px) !important;
+		max-height: none !important;
+		height: auto !important;
+		border-left: 1px solid rgba(212, 170, 96, 0.25) !important;
+		border-top: none !important;
+		padding: 5px 7px;
+		gap: 5px;
 	}
 	.fh-side-card {
-		padding: 6px 8px;
+		padding: 5px 7px;
+		border-radius: 8px;
+		font-size: 11px;
+	}
+	.fh-side-title {
+		font-size: 11px;
+		margin-bottom: 3px;
+	}
+	.fh-sidebar .fh-avatar-wrap:not(.xs) {
+		width: 36px;
+		height: 36px;
+	}
+	.fh-log-list {
+		max-height: 110px;
+		font-size: 10px;
+		line-height: 1.4;
+	}
+	/* 横屏大厅与开局向导瘦身：Hero + 难度卡一屏清晰呈现 */
+	.fh-lobby {
+		padding: 8px 10px 18px;
+		gap: 8px;
+	}
+	.fh-hero.has-bg {
+		padding: 10px 16px 10px;
+		margin-bottom: 0;
+		border-radius: 12px;
+	}
+	.fh-hero-inner {
+		gap: 3px;
+	}
+	.fh-hero-eyebrow {
+		font-size: 9.5px;
+		padding: 1px 9px;
+		letter-spacing: 1.6px;
+	}
+	.fh-hero h1 {
+		font-size: clamp(20px, 3.6vw, 28px);
+		letter-spacing: 5px;
+	}
+	.fh-hero p {
+		margin-top: 2px;
+		font-size: 11px;
+		line-height: 1.38;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+	.fh-section {
+		padding: 9px 11px;
+		border-radius: 10px;
+	}
+	.fh-section h2 {
+		margin-bottom: 6px;
+		font-size: 13.5px;
+		gap: 6px;
+	}
+	.fh-card-grid.wide {
+		grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+		gap: 7px;
+	}
+	.fh-card-grid {
+		grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+		gap: 6px;
+	}
+	.fh-pick-card {
+		padding: 7px 9px;
+		gap: 3px;
+	}
+	.fh-spirit-pick-scroll {
+		max-height: 56vh;
+	}
+	/* 横屏通用弹窗紧凑化 */
+	.fh-modal-backdrop {
+		padding: max(5px, env(safe-area-inset-top, 5px)) max(8px, env(safe-area-inset-right, 8px)) max(5px, env(safe-area-inset-bottom, 5px)) max(8px, env(safe-area-inset-left, 8px));
+	}
+	.fh-modal {
+		max-height: 97%;
+		border-radius: 11px;
+	}
+	.fh-modal-header {
+		padding: 6px 12px;
+		gap: 8px;
+	}
+	.fh-modal-header h3 {
+		font-size: 14px;
+	}
+	.fh-modal-header .fh-avatar-wrap {
+		width: 32px;
+		height: 32px;
+	}
+	.fh-modal-subtitle {
+		font-size: 10.5px;
+		line-height: 1.25;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.fh-modal-body {
+		padding: 7px 11px;
+		gap: 6px;
+	}
+	.fh-modal-footer {
+		padding: 5px 12px;
+		gap: 6px;
+	}
+	.fh-item-card .fh-art-thumb {
+		width: 34px !important;
+		height: 34px !important;
+	}
+	/* 横屏将灵家园：资源栏与控制栏单行横滑，强制左右双栏并独享主体高度 */
+	.fh-modal-workshop .fh-modal-subtitle {
+		display: none;
+	}
+	.fh-modal-workshop .fh-modal-body {
+		padding: 6px 10px;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+	}
+	.fh-modal-workshop .fh-ws-wrap {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		min-height: 0;
+	}
+	.fh-modal-workshop .fh-ws-wrap:not(.is-forge) {
+		overflow: hidden;
+	}
+	.fh-ws-resbar {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		overflow-y: hidden;
+		padding: 4px 7px;
+		margin-bottom: 5px;
+		gap: 4px;
+		flex-shrink: 0;
+		-webkit-overflow-scrolling: touch;
+		scrollbar-width: none;
+	}
+	.fh-ws-resbar::-webkit-scrollbar,
+	.fh-ws-ctrlbar::-webkit-scrollbar {
+		display: none;
+	}
+	.fh-ws-res-pill {
+		font-size: 10.5px;
+		padding: 2px 6px;
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+	.fh-ws-ctrlbar {
+		flex-wrap: nowrap !important;
+		overflow-x: auto;
+		overflow-y: hidden;
+		margin-bottom: 5px !important;
+		gap: 6px !important;
+		flex-shrink: 0;
+		-webkit-overflow-scrolling: touch;
+		scrollbar-width: none;
+	}
+	.fh-ws-ctrlbar > .fh-tabs,
+	.fh-ws-ctrlbar > .fh-row {
+		flex-wrap: nowrap !important;
+		flex-shrink: 0;
+	}
+	.fh-ws-ctrlbar .fh-tab {
+		padding: 3px 9px;
+		font-size: 11px;
+		white-space: nowrap;
 	}
 	.fh-ws-split {
-		min-height: 220px;
-		max-height: 58vh;
+		flex-direction: row !important;
+		flex: 1;
+		min-height: 170px;
+		height: calc(100vh - 134px);
+		max-height: none !important;
+		gap: 8px;
 	}
 	.fh-ws-side {
-		width: 200px;
+		width: clamp(168px, 27vw, 212px) !important;
+		max-height: none !important;
+		gap: 4px;
 	}
-	.fh-hud {
+	.fh-ws-side .fh-input {
+		padding: 3px 8px;
+		font-size: 11px;
+	}
+	.fh-ws-item {
+		padding: 4px 6px;
+		gap: 6px;
+	}
+	.fh-ws-detail {
+		gap: 6px;
+	}
+	.fh-ws-slot-grid {
+		grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+		gap: 6px;
+	}
+	.fh-ws-ratings {
+		grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+		gap: 3px 8px;
+	}
+	.fh-hud:not(.is-compact) {
 		gap: 3px 4px;
 		top: calc(42px + env(safe-area-inset-top, 0px));
 		max-width: 41%;
@@ -1869,6 +2275,47 @@ html[data-resource-mode="text"] .fh-playcard-art {
 	.fh-hud-chip {
 		font-size: 10.5px;
 		padding: 2px 7px;
+	}
+}
+
+/* 战斗内矮屏/横屏（含 16:9 手机横屏 667×375 在 980px 虚拟桌面视口下的 551px 高） */
+@media (max-height: 580px) and (min-width: 560px) {
+	body.fh-in-battle #resource-packs-button {
+		top: max(3px, env(safe-area-inset-top, 3px)) !important;
+		right: max(3px, env(safe-area-inset-right, 3px)) !important;
+		padding: 2px 7px !important;
+		font-size: 10px !important;
+		border-radius: 999px !important;
+		background: rgba(20, 15, 11, 0.82) !important;
+		color: #f3d28e !important;
+		border-color: rgba(212, 170, 96, 0.48) !important;
+		opacity: 0.72;
+	}
+}
+
+/* 战斗内打开的模态框：手机真机在 980px 虚拟桌面视口下补偿字号与按钮热区，避免蚂蚁字 */
+@media (max-height: 580px) and (min-width: 880px) {
+	.fh-modal-backdrop.fh-in-battle-modal {
+		font-size: 15px;
+	}
+	.fh-modal-backdrop.fh-in-battle-modal .fh-modal-header h3 {
+		font-size: 17px;
+	}
+	.fh-modal-backdrop.fh-in-battle-modal .fh-btn.sm,
+	.fh-modal-backdrop.fh-in-battle-modal .fh-tab {
+		font-size: 13px;
+		padding: 4px 11px;
+	}
+	.fh-modal-backdrop.fh-in-battle-modal .fh-sk-name {
+		font-size: 14.5px;
+	}
+	.fh-modal-backdrop.fh-in-battle-modal .fh-sk-desc {
+		font-size: 13px;
+		line-height: 1.5;
+	}
+	.fh-modal-backdrop.fh-in-battle-modal .fh-inspect-search {
+		font-size: 13.5px;
+		padding: 6px 11px;
 	}
 }
 
@@ -1942,16 +2389,16 @@ body.fh-in-battle .hand-cards .card.selected {
 	z-index: 40 !important;
 }
 
-/* 3. 十周年 UI 技能栏防爆屏（严格收束在主将与手牌之间的专属列内，不遮挡手牌与「结束出牌」） */
+/* 3. 十周年 UI 技能栏防爆屏（严格收束在主将与手牌之间的专属列内，动态限高绝不遮挡「结束出牌」） */
 body.fh-in-battle #arena > .skill-control.fh-skill-crowded,
 body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded,
 body.fh-in-battle #arena > .gskill-control.fh-skill-crowded {
 	display: flex !important;
 	flex-direction: column !important;
 	box-sizing: border-box !important;
-	width: min(148px, 16vw) !important;
-	max-width: min(148px, 16vw) !important;
-	max-height: min(26vh, 196px) !important;
+	width: var(--fh-skill-width, min(148px, 16vw)) !important;
+	max-width: var(--fh-skill-width, min(148px, 16vw)) !important;
+	max-height: var(--fh-skill-max-h, min(26vh, 196px)) !important;
 	overflow-y: auto !important;
 	overflow-x: hidden !important;
 	padding: 5px 5px 5px 4px !important;
@@ -1966,7 +2413,7 @@ body.fh-in-battle #arena > .gskill-control.fh-skill-crowded {
 	pointer-events: auto !important;
 	scrollbar-width: thin;
 	scrollbar-color: rgba(235, 190, 108, 0.78) rgba(18, 13, 9, 0.42);
-	z-index: 9 !important;
+	z-index: 4 !important;
 }
 
 /* 避开 Chromium flex-wrap: wrap-reverse + overflow-y: auto 导致顶部无法向上滚动的缺陷 */
@@ -1984,6 +2431,15 @@ body.fh-in-battle #arena > .gskill-control.fh-skill-crowded > .trigger {
 	justify-content: center !important;
 	align-content: flex-start !important;
 	gap: 4px !important;
+	position: relative !important;
+	left: 0 !important;
+	right: auto !important;
+	margin-left: 0 !important;
+	margin-right: 0 !important;
+	padding-left: 0 !important;
+	padding-right: 0 !important;
+	transform: none !important;
+	box-sizing: border-box !important;
 	width: 100% !important;
 	flex-shrink: 0 !important;
 }
@@ -1995,19 +2451,36 @@ body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .trigger {
 	border-top: 1px dashed rgba(235, 190, 108, 0.32);
 }
 
-/* 拥挤态下清除 float 并给主动/被动按钮清晰间距，防止文字粘连 */
+/* 拥挤态下清除 float 并严格双列排布，避免窄屏差数像素折成单列拉高 */
 body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .enable > .skillitem,
 body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .enable > .xiandingji,
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .combined > .skillitem,
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .combined > .xiandingji,
 body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .enable > .skillitem,
-body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .enable > .xiandingji {
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .enable > .xiandingji,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .combined > .skillitem,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .combined > .xiandingji {
 	float: none !important;
+	position: relative !important;
+	left: auto !important;
+	right: auto !important;
 	margin: 0 !important;
-	width: 62px !important;
+	width: calc(50% - 2px) !important;
+	min-width: 0 !important;
 	height: 29px !important;
-	line-height: 28px !important;
-	font-size: 14px !important;
-	padding: 0 4px !important;
+	line-height: 1 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	text-align: center !important;
+	text-indent: 0 !important;
+	font-size: 13.5px !important;
+	padding: 0 3px !important;
 	box-sizing: border-box !important;
+	background-size: 100% 100% !important;
+	background-position: center !important;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	transform: none !important;
 }
 
@@ -2018,11 +2491,11 @@ body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .trigger > .
 	float: none !important;
 	margin: 0 !important;
 	width: calc(50% - 2px) !important;
-	min-width: 54px !important;
+	min-width: 0 !important;
 	height: 23px !important;
 	line-height: 21px !important;
 	font-size: 12.5px !important;
-	padding: 0 4px !important;
+	padding: 0 3px !important;
 	box-sizing: border-box !important;
 	border-radius: 5px;
 	border: 1px solid rgba(212, 170, 96, 0.34);
@@ -2220,19 +2693,58 @@ body.fh-in-battle #arena .player > .marks.fh-marks-crowded {
 	opacity: 0.6;
 }
 
-@media (max-height: 460px) and (min-width: 600px) {
+@media (max-height: 580px) and (min-width: 560px) {
 	body.fh-in-battle #arena > .skill-control.fh-skill-crowded,
 	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded,
 	body.fh-in-battle #arena > .gskill-control.fh-skill-crowded {
-		width: min(132px, 20vw) !important;
-		max-width: min(132px, 20vw) !important;
-		max-height: 40vh !important;
-		padding: 4px !important;
+		width: var(--fh-skill-width, min(128px, 18vw)) !important;
+		max-width: var(--fh-skill-width, min(128px, 18vw)) !important;
+		max-height: var(--fh-skill-max-h, min(29vh, 130px)) !important;
+		padding: 3px 4px 3px 3px !important;
+		border-radius: 8px;
+	}
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .enable,
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .trigger,
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .combined,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .enable,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .trigger,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .combined {
+		gap: 3px !important;
+	}
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .enable > .skillitem,
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .enable > .xiandingji,
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .combined > .skillitem,
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .combined > .xiandingji,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .enable > .skillitem,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .enable > .xiandingji,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .combined > .skillitem,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .combined > .xiandingji {
+		height: 24px !important;
+		line-height: 22px !important;
+		font-size: 12px !important;
+		padding: 0 2px !important;
+	}
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .trigger > .skillitem,
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .trigger > .xiandingji,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .trigger > .skillitem,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .trigger > .xiandingji {
+		height: 20px !important;
+		line-height: 18px !important;
+		font-size: 11px !important;
+		padding: 0 2px !important;
+	}
+	.fh-inspect-toolbar {
+		margin-bottom: 5px;
+		gap: 6px;
 	}
 	.fh-inspect-body {
-		max-height: 52vh;
+		max-height: 58vh;
 	}
 	.fh-sk-grid {
 		grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+		gap: 6px;
+	}
+	.fh-sk-card {
+		padding: 6px 8px;
 	}
 }

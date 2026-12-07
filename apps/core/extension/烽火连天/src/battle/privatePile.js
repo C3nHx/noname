@@ -117,6 +117,35 @@ export function reclaimPrivateDiscards() {
 	syncPrivateMark(st.owner);
 }
 
+/** 读取当前私人弃牌堆中的所有卡牌副本（供将灵/宝物等“弃牌堆”类技能兼容检索） */
+export function getPrivateDiscardCards() {
+	const st = _status.fhPrivate;
+	return st && Array.isArray(st.discard) ? st.discard.filter(Boolean) : [];
+}
+
+/** 判断某张卡牌当前是否位于私人弃牌堆 */
+export function isCardInPrivateDiscard(card) {
+	const st = _status.fhPrivate;
+	return Boolean(st && card && Array.isArray(st.discard) && st.discard.includes(card));
+}
+
+/** 从私人弃牌堆安全摘除指定卡牌并同步标记（调用方随后可直接 gain 获得，避免残留重复引用） */
+export function takeCardsFromPrivateDiscard(cards) {
+	const st = _status.fhPrivate;
+	if (!st || !Array.isArray(st.discard) || !st.discard.length) return [];
+	const list = Array.isArray(cards) ? cards : [cards];
+	const removed = [];
+	for (const c of list) {
+		const idx = st.discard.indexOf(c);
+		if (idx !== -1) {
+			st.discard.splice(idx, 1);
+			removed.push(c);
+		}
+	}
+	if (removed.length) syncPrivateMark(st.owner);
+	return removed;
+}
+
 /** 「烽火」场景技能定义（全 Async Content） */
 export const privatePileSkills = {
 	fh_private_pile: {

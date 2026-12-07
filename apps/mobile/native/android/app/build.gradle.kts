@@ -35,8 +35,8 @@ android {
         applicationId = "com.libnoname.noname"
         minSdk = rootProject.extra["minSdkVersion"] as Int
         targetSdk = rootProject.extra["targetSdkVersion"] as Int
-        versionCode = 111070009
-        versionName = "1.11.7-c3nhx.9"
+        versionCode = 111070010
+        versionName = "1.11.7-c3nhx.10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

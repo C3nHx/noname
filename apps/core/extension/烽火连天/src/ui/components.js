@@ -83,9 +83,18 @@ export function getOverlayHost() {
 	return document.documentElement || document.body;
 }
 
+/** 同步顶层弹窗状态类（供 CSS 自动避让原生 #resource-packs-button 等浮动按钮） */
+function syncModalOpenClass() {
+	if (typeof document === "undefined") return;
+	const hasModal = Boolean(document.querySelector(".fh-modal-backdrop"));
+	document.documentElement?.classList.toggle("fh-modal-open", hasModal);
+}
+
 /** 探索/大厅阶段启用 device-width 移动视口，避免真机按 980px 虚拟桌面宽度把文字缩成 0.4 倍 */
 export function enterFenghuoViewportMode() {
-	if (typeof document === "undefined" || viewportModeActive) return;
+	if (typeof document === "undefined") return;
+	document.documentElement?.classList.add("fh-overlay-mode");
+	if (viewportModeActive) return;
 	const meta = document.querySelector('meta[name="viewport"]');
 	if (meta) {
 		savedViewportContent = meta.getAttribute("content") ?? "user-scalable=no, viewport-fit=cover";
@@ -96,19 +105,24 @@ export function enterFenghuoViewportMode() {
 
 /** 进入牌局或离开模式前恢复无名杀原版 viewport 与缩放，保证十周年UI/原版战场完全不受影响 */
 export function leaveFenghuoViewportMode() {
-	if (typeof document === "undefined" || !viewportModeActive) return;
+	if (typeof document === "undefined") return;
+	document.documentElement?.classList.remove("fh-overlay-mode");
+	if (!viewportModeActive) return;
 	const meta = document.querySelector('meta[name="viewport"]');
 	if (meta && savedViewportContent !== null) {
 		meta.setAttribute("content", savedViewportContent);
 	}
 	viewportModeActive = false;
-	try {
-		if (typeof ui?.updatex === "function") {
-			setTimeout(() => ui.updatex(), 0);
+	const refreshViewport = () => {
+		try {
+			if (typeof ui?.updatex === "function") ui.updatex();
+			if (typeof window?.decadeUI?.layout?.resize === "function") window.decadeUI.layout.resize();
+		} catch {
+			// 忽略测试环境无 ui.updatex 时的异常
 		}
-	} catch {
-		// 忽略测试环境无 ui.updatex 时的异常
-	}
+	};
+	setTimeout(refreshViewport, 0);
+	setTimeout(refreshViewport, 180);
 }
 
 /** 浮动 Toast 提示（最多同时保留 2 条，避免连续点击遮挡标题栏） */
@@ -130,9 +144,11 @@ export function showToast(msg, duration = 2000) {
 
 /** 弹出模态框，返回关闭函数（支持可选暗角场景底图 sceneBg，轻量文字模式自动忽略） */
 export function openModal({ title, subtitle = "", body, footer = null, narrow = false, closable = true, onClose = null, sceneBg = "", extraClass = "" }) {
-	const backdrop = el("div", { class: "fh-modal-backdrop" });
+	const inBattle = Boolean(document.body?.classList.contains("fh-in-battle"));
+	const backdrop = el("div", { class: `fh-modal-backdrop${inBattle ? " fh-in-battle-modal" : ""}` });
 	const close = () => {
 		backdrop.remove();
+		syncModalOpenClass();
 		if (typeof onClose === "function") onClose();
 	};
 	if (closable) {
@@ -141,7 +157,7 @@ export function openModal({ title, subtitle = "", body, footer = null, narrow = 
 		});
 	}
 	const titleNode = typeof title === "string" ? el("h3", { text: title }) : el("h3", {}, [title]);
-	const headerLeft = el("div", { style: { minWidth: "0" } }, [titleNode, subtitle ? el("div", { class: "fh-muted", text: subtitle }) : null]);
+	const headerLeft = el("div", { style: { minWidth: "0" } }, [titleNode, subtitle ? el("div", { class: "fh-muted fh-modal-subtitle", text: subtitle }) : null]);
 	const header = el("div", { class: "fh-modal-header" }, [headerLeft, closable ? el("button", { class: "fh-btn sm ghost", text: "关闭", onClick: close }) : null]);
 	const bodyWrap = el("div", { class: "fh-modal-body" }, Array.isArray(body) ? body : [body]);
 	const modalCls = `fh-modal${narrow ? " narrow" : ""}${extraClass ? ` ${extraClass}` : ""}${sceneBg ? " has-bg" : ""}`;
@@ -149,6 +165,7 @@ export function openModal({ title, subtitle = "", body, footer = null, narrow = 
 	const modal = el("div", { class: modalCls }, [bgLayer, header, bodyWrap, footer ? el("div", { class: "fh-modal-footer" }, Array.isArray(footer) ? footer : [footer]) : null]);
 	backdrop.appendChild(modal);
 	getOverlayHost().appendChild(backdrop);
+	syncModalOpenClass();
 	return { close, backdrop, bodyWrap, modal };
 }
 

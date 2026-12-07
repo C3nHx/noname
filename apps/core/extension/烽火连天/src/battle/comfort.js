@@ -32,8 +32,11 @@ const origMethods = {
 	jindutiaoplayer: null,
 	showTimer: null,
 	updatehl: null,
+	updatec: null,
 	updateSkillControl: null,
 };
+/** 已绑定的窗口尺寸变化清理引用 */
+let resizeSkillCleanup = null;
 /** 已绑定的滚轮横滑监听清理表 */
 const wheelCleanups = new Set();
 
@@ -367,25 +370,122 @@ export function getPassiveSkillCompactStats(player = game?.me) {
 	};
 }
 
-/** 根据技能按钮数量与高度自动给十周年 UI 技能栏挂上拥挤/超密样式类（少技能时保持原貌） */
+/** 测量当前可见的确认/结束出牌/触发选择栏底边，避免十周年技能栏向上遮挡关键按钮 */
+function measureSkillTopFloor(scRect, arenaEl) {
+	const vh = window.innerHeight || 800;
+	let floor = 0;
+	const checkRect = (b, expandX = 120) => {
+		if (!b || b.width <= 1 || b.height <= 1) return;
+		// 仅考虑位于技能栏底边上方、且在战场下半区（确认栏/控制条）的元素
+		if (b.bottom >= scRect.bottom - 42 || b.top < vh * 0.25) return;
+		if (b.right < scRect.left - expandX || b.left > scRect.right + expandX) return;
+		if (b.bottom > floor) floor = b.bottom;
+	};
+	const isVis = el => {
+		if (!el) return false;
+		const cs = getComputedStyle(el);
+		return cs.display !== "none" && cs.visibility !== "hidden" && Number(cs.opacity) > 0.02;
+	};
+
+	const confirmSelectors = "#arena > .lbtn-confirm, #dui-controls, .dui-controls, #control";
+	document.querySelectorAll(confirmSelectors).forEach(box => {
+		if (!isVis(box)) return;
+		const children = Array.from(box.children).filter(ch => {
+			if (!isVis(ch)) return false;
+			if (ch.classList.contains("controlscrollbar")) return false;
+			const r = ch.getBoundingClientRect();
+			return r.width > 12 && r.height > 12;
+		});
+		if (children.length) {
+			for (const ch of children) checkRect(ch.getBoundingClientRect(), 180);
+		} else {
+			checkRect(box.getBoundingClientRect(), 180);
+		}
+	});
+
+	// 同步避开正上方的敌将/副将角色牌（水平直接投影重叠时）
+	if (arenaEl) {
+		arenaEl.querySelectorAll(":scope > .player").forEach(p => {
+			if (p === game?.me || !isVis(p)) return;
+			const pr = p.getBoundingClientRect();
+			if (pr.width <= 1 || pr.height <= 1) return;
+			if (pr.bottom >= scRect.bottom - 48) return;
+			if (pr.right > scRect.left - 8 && pr.left < scRect.right + 8) {
+				if (pr.bottom + 12 > floor) floor = pr.bottom + 12;
+			}
+		});
+	}
+	return floor;
+}
+
+/** 根据技能按钮数量、高度与确认栏位置自动给十周年 UI 技能栏挂上拥挤/超密样式类并限高防遮挡 */
 export function updateSkillControlCrowding() {
 	if (typeof document === "undefined") return;
 	try {
+		const arenaEl = document.getElementById("arena");
 		const nodes = document.querySelectorAll("#arena > .skill-control, #arena > .skill-controlzuoshou, #arena > .gskill-control");
 		const vh = window.innerHeight || 800;
-		const heightLimit = Math.max(148, Math.round(vh * 0.3));
+		const vw = window.innerWidth || 1280;
+		const isCompactVp = vh <= 580 || vw <= 900;
+		const baseCap = isCompactVp ? Math.max(88, Math.min(138, Math.round(vh * 0.31))) : Math.min(196, Math.round(vh * 0.26));
+		const handEl = document.getElementById("handcards1Container") || ui?.handcards1Container;
+		const handRect = handEl && getComputedStyle(handEl).display !== "none" ? handEl.getBoundingClientRect() : null;
+		const isRightLayout = arenaEl?.dataset?.rightLayout !== "off";
+
 		nodes.forEach(node => {
 			if (!_status.fhComfortActive || !isInFenghuoMode()) {
 				node.classList.remove("fh-skill-crowded", "fh-skill-dense");
+				node.style.removeProperty("--fh-skill-max-h");
+				node.style.removeProperty("--fh-skill-width");
 				return;
 			}
 			const items = node.querySelectorAll(".skillitem, .xiandingji");
 			const count = items.length;
+			if (count === 0) {
+				node.classList.remove("fh-skill-crowded", "fh-skill-dense");
+				node.style.removeProperty("--fh-skill-max-h");
+				node.style.removeProperty("--fh-skill-width");
+				return;
+			}
+
+			const scRect = node.getBoundingClientRect();
+			const scaleY = node.offsetHeight > 0 && scRect.height > 0 ? scRect.height / node.offsetHeight : 1;
+			const scaleX = node.offsetWidth > 0 && scRect.width > 0 ? scRect.width / node.offsetWidth : 1;
+			const topFloor = scRect.height > 0 ? measureSkillTopFloor(scRect, arenaEl) : 0;
+
+			// 以当前真实渲染底边为基准，确保技能栏顶部严格留在「结束出牌 / 确定」按钮下方
+			let safeMaxH = baseCap;
+			if (topFloor > 0 && scRect.bottom > topFloor + 52) {
+				const roomCss = Math.floor((scRect.bottom - topFloor - 6) / (scaleY || 1));
+				safeMaxH = Math.max(66, Math.min(baseCap, roomCss));
+			}
+
 			const scrollH = node.scrollHeight || node.offsetHeight || 0;
-			const isCrowded = count >= 7 || (count >= 5 && scrollH > heightLimit);
-			const isDense = count >= 14 || (count >= 10 && vh <= 460);
+			const hitsTopFloor = topFloor > 0 && scRect.top < topFloor + 4;
+			const isCrowded = count >= (isCompactVp ? 5 : 7) || (count >= 3 && hitsTopFloor) || (count >= 4 && scrollH > safeMaxH + 4);
+			const isDense = count >= 14 || (count >= 8 && isCompactVp);
+
 			node.classList.toggle("fh-skill-crowded", isCrowded);
 			node.classList.toggle("fh-skill-dense", isDense);
+
+			if (isCrowded) {
+				node.style.setProperty("--fh-skill-max-h", `${safeMaxH}px`);
+				// 窄屏/横屏右手布局下尽量避免覆盖最右侧手牌容器
+				if (isRightLayout && handRect && handRect.width > 80 && scRect.right > 0 && handRect.right < scRect.right) {
+					const availW = Math.floor((scRect.right - handRect.right - 4) / (scaleX || 1));
+					const defaultW = isCompactVp ? 128 : 148;
+					if (availW >= 104 && availW < defaultW) {
+						node.style.setProperty("--fh-skill-width", `${availW}px`);
+					} else {
+						node.style.removeProperty("--fh-skill-width");
+					}
+				} else {
+					node.style.removeProperty("--fh-skill-width");
+				}
+			} else {
+				node.style.removeProperty("--fh-skill-max-h");
+				node.style.removeProperty("--fh-skill-width");
+			}
 		});
 		// 同步给标记过多的角色牌挂紧凑类，防止遮盖头像
 		document.querySelectorAll("#arena .player > .marks").forEach(marksEl => {
@@ -394,7 +494,7 @@ export function updateSkillControlCrowding() {
 				return;
 			}
 			const visibleCount = marksEl.childElementCount || 0;
-			marksEl.classList.toggle("fh-marks-crowded", visibleCount >= 5);
+			marksEl.classList.toggle("fh-marks-crowded", visibleCount >= (isCompactVp ? 4 : 5));
 		});
 	} catch {
 		// 忽略 DOM 查询异常
@@ -649,6 +749,19 @@ function installMethodWrappers() {
 		ui.updatehl = wrapped;
 	}
 
+	if (typeof ui?.updatec === "function" && !ui.updatec._fhWrapped) {
+		origMethods.updatec = ui.updatec;
+		const wrapped = function fhUpdatec(...args) {
+			const res = origMethods.updatec.apply(this, args);
+			if (_status.fhComfortActive && isInFenghuoMode()) {
+				updateSkillControlCrowding();
+			}
+			return res;
+		};
+		wrapped._fhWrapped = true;
+		ui.updatec = wrapped;
+	}
+
 	if (typeof ui?.updateSkillControl === "function" && !ui.updateSkillControl._fhWrapped) {
 		origMethods.updateSkillControl = ui.updateSkillControl;
 		const wrapped = function fhUpdateSkillControl(player, ...rest) {
@@ -664,10 +777,24 @@ function installMethodWrappers() {
 		wrapped._fhWrapped = true;
 		ui.updateSkillControl = wrapped;
 	}
+
+	if (typeof window !== "undefined" && !resizeSkillCleanup) {
+		const onResize = () => {
+			if (_status.fhComfortActive && isInFenghuoMode()) {
+				requestAnimationFrame(() => updateSkillControlCrowding());
+			}
+		};
+		window.addEventListener("resize", onResize);
+		resizeSkillCleanup = () => window.removeEventListener("resize", onResize);
+	}
 }
 
 /** 还原全部引擎方法包装 */
 function uninstallMethodWrappers() {
+	if (resizeSkillCleanup) {
+		resizeSkillCleanup();
+		resizeSkillCleanup = null;
+	}
 	if (origMethods.countChoose && game?.countChoose?._fhWrapped) {
 		game.countChoose = origMethods.countChoose;
 		origMethods.countChoose = null;
@@ -687,6 +814,10 @@ function uninstallMethodWrappers() {
 	if (origMethods.updatehl && ui?.updatehl?._fhWrapped) {
 		ui.updatehl = origMethods.updatehl;
 		origMethods.updatehl = null;
+	}
+	if (origMethods.updatec && ui?.updatec?._fhWrapped) {
+		ui.updatec = origMethods.updatec;
+		origMethods.updatec = null;
 	}
 	if (origMethods.updateSkillControl && ui?.updateSkillControl?._fhWrapped) {
 		ui.updateSkillControl = origMethods.updateSkillControl;
