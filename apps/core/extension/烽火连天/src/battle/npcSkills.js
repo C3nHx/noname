@@ -288,6 +288,7 @@ export const npcSkills = {
 			player.storage.fh_npc_gold_dropped = 0;
 			player.markSkill("fh_npc_jinjia");
 		},
+		priority: 1, // 有限次「金」印减伤
 		trigger: { player: "damageBegin4" },
 		filter: (event, player) => event.num > 0 && (player.storage.fh_npc_gold || 0) > 0,
 		async content(_e, trigger, player) {

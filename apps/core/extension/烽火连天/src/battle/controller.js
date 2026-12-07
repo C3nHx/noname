@@ -1,6 +1,6 @@
 // 战斗控制器：构建战场、座位与困难 BOSS 先手、挂载私人牌堆/道具/套装/将灵/副将、洗牌10次判负、胜负结算
 import { lib, game, ui, get, _status } from "noname";
-import { DIFFICULTIES, MAX_PUBLIC_SHUFFLES } from "../constants.js";
+import { DIFFICULTIES, MAX_PUBLIC_SHUFFLES, MAX_TOTAL_ENEMY_START_CARDS } from "../constants.js";
 import { REALM_MAP } from "../data/realms.js";
 import { SPIRIT_MAP } from "../data/spirits.js";
 import { SPIRIT_EQUIP_MAP } from "../data/spiritEquips.js";
@@ -8,25 +8,206 @@ import { DEPUTY_MAP } from "../data/deputy.js";
 import { getSetStatus, pickOne, resolveCharacterId, rollProb, sampleUnique } from "../core/helpers.js";
 import { addLog, buildBattleReward, changeSilver, loseLife } from "../core/runState.js";
 import { recordRunEnd, recordStat } from "../core/achievements.js";
-import { buildSpiritSnapshot, getSpiritSkillText } from "../core/spiritGrowth.js";
+import { buildSpiritSnapshot, calcAdaptiveEnemyBonus, calcGrowthPowerScore, getSpiritSkillText, isAdaptiveGrowthScaleEnabled } from "../core/spiritGrowth.js";
 import { directReload, loadMeta, saveRun } from "../core/storage.js";
 import { clearPrivatePile, initPrivatePile, pullFromPrivatePile, reclaimPrivateDiscards, returnCardToPrivatePile } from "./privatePile.js";
 import { resolveBattleSkillForItem } from "./itemSkills.js";
 import { MERCHANT_RELIC_SKILLS, equipSafeCard, pickSmithEquipSpec, resolveAvailableCardName } from "./npcSkills.js";
-import { applyFenghuoBattleComfortPatches, attachHorizontalWheelSupport, isCompactPassiveSkillsEnabled, isDisableCountdownEnabled, purgeCountdownUi, refreshHandLayout, registerCompactPassiveCandidate, registerSkillSource, resetBattleSkillCompactRegistry, restoreFenghuoBattleComfortPatches, syncCompactPassiveSkills } from "./comfort.js";
+import { applyFenghuoBattleComfortPatches, attachHorizontalWheelSupport, isAutoTriggerPassiveSkillsEnabled, isCompactPassiveSkillsEnabled, isDisableCountdownEnabled, purgeCountdownUi, refreshHandLayout, registerCompactPassiveCandidate, registerSkillSource, resetBattleSkillCompactRegistry, restoreFenghuoBattleComfortPatches, syncAutoTriggerPassiveSkills, syncCompactPassiveSkills } from "./comfort.js";
 import { enterFenghuoViewportMode, leaveFenghuoViewportMode } from "../ui/components.js";
 import { mountBattleHud, showBattleEndBanner, unmountBattleHud } from "../ui/battleHud.js";
 
-/** 根据当前境域与战斗类型构建敌方角色列表 */
-export function buildEnemySpecs(run, battle) {
+/** 从可选技能候选组 [["repojun","pojun"], ...] 中解析当前 lib.skill 实际存在的技能 ID */
+function resolveOptionalSkills(groups = []) {
+	const out = [];
+	for (const grp of groups || []) {
+		const list = Array.isArray(grp) ? grp : [grp];
+		const hit = list.find(id => id && lib.skill?.[id]);
+		if (hit) out.push(hit);
+	}
+	return out;
+}
+
+/** 安全读取武将固有技能数组 */
+function getCharacterInnateSkills(charId) {
+	const charDef = lib.character?.[charId];
+	if (!charDef) return [];
+	if (Array.isArray(charDef.skills)) return charDef.skills.filter(Boolean);
+	if (Array.isArray(charDef[3])) return charDef[3].filter(Boolean);
+	return [];
+}
+
+/** 计算敌方角色应用 replaceSkills / removeSkills / removeSkillNames / skipSkillIfHasName 后的实际技能列表 */
+export function resolveEffectiveEnemySkills(charId, spec = {}) {
+	const innate = getCharacterInnateSkills(charId);
+	const removeIds = new Set(spec.removeSkills || []);
+	const removeNames = new Set(spec.removeSkillNames || []);
+	let keptInnate = [];
+	if (!spec.replaceSkills) {
+		keptInnate = innate.filter(id => {
+			if (removeIds.has(id)) return false;
+			const cn = lib.translate?.[id];
+			if (cn && removeNames.has(cn)) return false;
+			return true;
+		});
+	}
+	const keptNames = new Set(keptInnate.map(id => lib.translate?.[id]).filter(Boolean));
+	const skipMap = spec.skipSkillIfHasName || {};
+	const extra = [];
+	for (const id of spec.extraSkills || []) {
+		if (!id || !lib.skill?.[id]) continue;
+		const conflictName = skipMap[id];
+		if (conflictName && keptNames.has(conflictName)) continue;
+		if (!keptInnate.includes(id) && !extra.includes(id)) extra.push(id);
+	}
+	return { keptInnate, extra };
+}
+
+/** 合并境域 npcOverrides 与特化随从定义，保证普通/精英/BOSS 战均可触发本境专属魔改 NPC */
+function resolveRealmNpcProfile(realm, cn, spDef = null) {
+	const ov = realm?.npcOverrides?.[cn] || null;
+	const merged = ov || spDef ? { ...(ov || {}), ...(spDef || {}) } : null;
+	if (!merged) {
+		return {
+			charId: resolveCharacterId([], cn),
+			replaceSkills: false,
+			removeSkills: [],
+			removeSkillNames: [],
+			skipSkillIfHasName: null,
+			extraSkills: [],
+			noTeamSkills: false,
+			isVariant: false,
+			variantNote: "",
+		};
+	}
+	const charId = merged.isCustom ? merged.isCustom : resolveCharacterId(merged.candidates || [], cn);
+	const rawExtra = [...(ov?.skills || []), ...(ov?.extraSkills || []), ...(spDef?.skills || []), ...(spDef?.extraSkills || []), ...resolveOptionalSkills(ov?.optionalSkills), ...resolveOptionalSkills(spDef?.optionalSkills)];
+	const removeSkills = [...new Set([...(ov?.removeSkills || []), ...(spDef?.removeSkills || [])])];
+	const removeSkillNames = [...new Set([...(ov?.removeSkillNames || []), ...(spDef?.removeSkillNames || [])])];
+	const replaceSkills = Boolean(merged.replaceSkills);
+	const variantNote = spDef?.note || ov?.note || "";
+	const isVariant = Boolean(replaceSkills || removeSkills.length || removeSkillNames.length || rawExtra.length || merged.noTeamSkills || variantNote);
+	return {
+		charId,
+		replaceSkills,
+		removeSkills,
+		removeSkillNames,
+		skipSkillIfHasName: merged.skipSkillIfHasName || null,
+		extraSkills: [...new Set(rawExtra)],
+		noTeamSkills: Boolean(merged.noTeamSkills),
+		isVariant,
+		variantNote,
+	};
+}
+
+/** 限制单场敌方总起手牌 ≤ MAX_TOTAL_ENEMY_START_CARDS（防止首回合摸空公共牌堆误判洗牌负） */
+function clampEnemyTotalStartCards(specs, maxTotal = MAX_TOTAL_ENEMY_START_CARDS) {
+	if (!Array.isArray(specs) || !specs.length) return specs;
+	const baseTotal = specs.length * 4;
+	const budget = Math.max(0, maxTotal - baseTotal);
+	let sumExtra = specs.reduce((s, x) => s + Math.max(0, Math.round(x.extraDraw || 0)), 0);
+	if (sumExtra <= budget) return specs;
+
+	// 优先等比压缩非首领随从的额外摸牌，尽量保留首领压迫感
+	const bossExtra = specs.filter(x => x.isBoss).reduce((s, x) => s + Math.max(0, Math.round(x.extraDraw || 0)), 0);
+	const minionExtra = sumExtra - bossExtra;
+	const minionBudget = Math.max(0, budget - Math.min(bossExtra, Math.ceil(budget * 0.48)));
+	if (minionExtra > 0 && minionExtra > minionBudget) {
+		const ratio = minionBudget / minionExtra;
+		for (const x of specs) {
+			if (!x.isBoss) x.extraDraw = Math.floor(Math.max(0, x.extraDraw || 0) * ratio);
+		}
+	}
+	// 若仍超出，从最高 extraDraw 逐张削减至精确命中 budget
+	sumExtra = specs.reduce((s, x) => s + Math.max(0, Math.round(x.extraDraw || 0)), 0);
+	while (sumExtra > budget) {
+		const target = specs.filter(x => (x.extraDraw || 0) > 0).sort((a, b) => (b.isBoss === a.isBoss ? (b.extraDraw || 0) - (a.extraDraw || 0) : a.isBoss ? 1 : -1))[0];
+		if (!target) break;
+		target.extraDraw--;
+		sumExtra--;
+	}
+	return specs;
+}
+
+/** 统一应用「将灵威压」动态补偿、高难压制技 fh_diff_pressure 与总起手牌安全上限 */
+function finalizeEnemySpecs(specs, run, battle, diffCfg, floorIdx, spSnap, meta) {
+	const isEliteBattle = battle.kind === "elite" || battle.kind === "rob" || battle.elite;
+	let representativeAdaptive = null;
+	for (const spec of specs) {
+		spec.extraDraw = Math.max(0, Math.round(spec.extraDraw || 0));
+		spec.startArmor = Math.max(0, Math.round(spec.startArmor || 0));
+		spec.extraSkills = [...new Set(spec.extraSkills || [])];
+		if (battle.kind === "huarong") continue;
+
+		const ad = calcAdaptiveEnemyBonus(run, spSnap, {
+			isBoss: Boolean(spec.isBoss && battle.kind === "boss"),
+			isElite: Boolean(isEliteBattle || spec.isBoss),
+			kind: battle.kind,
+			floorIdx,
+			meta,
+		});
+		if (ad.active) {
+			const hpCap = spec.isBoss && battle.kind === "boss" ? 140 : 99;
+			const scaledHp = Math.min(hpCap, Math.max(spec.hp + (ad.hpBonusPct >= 15 ? 1 : 0), Math.round(spec.hp * ad.hpMult)));
+			spec.hp = scaledHp;
+			spec.maxHp = scaledHp;
+			spec.startArmor += ad.extraArmor;
+			spec.extraDraw += ad.extraStartDraw;
+			spec.baseTurnDraw = (spec.baseTurnDraw || 0) + ad.extraTurnDraw;
+			if (!representativeAdaptive || spec.isBoss) {
+				representativeAdaptive = ad;
+			}
+			if (ad.rewardBonusPct > (run.adaptiveRewardBonusPct || 0)) {
+				run.adaptiveRewardBonusPct = ad.rewardBonusPct;
+			}
+		}
+	}
+
+	clampEnemyTotalStartCards(specs, MAX_TOTAL_ENEMY_START_CARDS);
+
+	for (const spec of specs) {
+		const turnDraw = Math.max(0, Math.round(spec.baseTurnDraw || 0));
+		const extraSlash = Math.max(0, Math.round(spec.extraSlash || 0));
+		const maxHandBonus = battle.kind === "huarong" ? 0 : Math.max(0, Math.floor((spec.extraDraw || 0) * 0.6));
+		if (turnDraw > 0 || extraSlash > 0 || maxHandBonus > 0) {
+			spec.pressure = { turnDraw, extraSlash, maxHandBonus };
+			if (!spec.extraSkills.includes("fh_diff_pressure")) {
+				spec.extraSkills.push("fh_diff_pressure");
+			}
+		}
+		if (representativeAdaptive?.active) {
+			spec.adaptiveInfo = representativeAdaptive;
+		}
+		delete spec.baseTurnDraw;
+		delete spec.extraSlash;
+	}
+	return specs;
+}
+
+/** 计算当前将灵威压缓存签名（切换开关或换装后自动刷新未开战的敌方数值） */
+function getAdaptiveCacheSig(run, meta = null) {
+	const m = meta || loadMeta();
+	const snap = buildSpiritSnapshot(m, run.spiritId || "none");
+	const enabled = isAdaptiveGrowthScaleEnabled(m) ? 1 : 0;
+	const score = calcGrowthPowerScore(snap);
+	return { sig: `${run.difficulty}:${run.floor}:${enabled}:${score}`, snap, meta: m };
+}
+
+/** 根据当前境域与战斗类型构建敌方角色列表（含全难度起手牌成长、将灵威压动态补偿与 24 境专属魔改 NPC） */
+export function buildEnemySpecs(run, battle, { spiritSnapshot = null, meta = null } = {}) {
 	const diffCfg = DIFFICULTIES[run.difficulty] || DIFFICULTIES.easy;
 	const floorIdx = Math.min(run.floor - 1, diffCfg.enemyHpScale.length - 1);
 	const hpScale = diffCfg.enemyHpScale[floorIdx];
 	const extraDraw = diffCfg.enemyExtraDraw[floorIdx];
+	const minionStartDraw = diffCfg.enemyMinionStartDraw?.[floorIdx] ?? 0;
+	const baseArmor = diffCfg.enemyBaseArmor?.[floorIdx] ?? 0;
+	const baseTurnDraw = diffCfg.enemyTurnDraw?.[floorIdx] ?? 0;
 	const isHighTier = run.floor >= diffCfg.highTierFloor;
 	const realm = REALM_MAP[run.currentRealmId] || REALM_MAP.huangjin;
+	const activeMeta = meta || loadMeta();
+	const spSnap = spiritSnapshot || buildSpiritSnapshot(activeMeta, run.spiritId || "none");
 
-	// 1. 华容道：严格还原 4 血五虎将，配齐各自标志性神兵坐骑与【五虎】羁绊
+	// 1. 华容道：严格还原固定 4 血五虎将，配齐各自标志性神兵坐骑与【五虎】羁绊（不吃血量/护甲膨胀）
 	if (battle.kind === "huarong") {
 		const tigers = [
 			[
@@ -57,8 +238,9 @@ export function buildEnemySpecs(run, battle) {
 
 	// 2. 招募台武力降伏（名将披甲试炼）
 	if (battle.kind === "recruit" && battle.recruitCharId) {
-		const mainHp = Math.max(4, Math.round(5 * hpScale));
+		const mainHp = Math.max(5, Math.round(5.4 * hpScale));
 		const guardCn = pickOne(realm.allies);
+		const guardProf = resolveRealmNpcProfile(realm, guardCn);
 		const trialEq = pickSmithEquipSpec(Math.random() < 0.55 ? "weapon" : "armor");
 		const specs = [
 			{
@@ -66,39 +248,67 @@ export function buildEnemySpecs(run, battle) {
 				label: lib.translate[battle.recruitCharId] || "名将",
 				hp: mainHp,
 				maxHp: mainHp,
-				extraDraw: Math.min(2, extraDraw),
+				extraDraw: Math.min(4, extraDraw),
+				baseTurnDraw: run.difficulty === "hard" && run.floor >= 3 ? 1 : 0,
 				isBoss: true,
 				extraSkills: ["fh_egg_shilian"],
 				startEquips: trialEq ? [trialEq] : [],
-				startArmor: run.floor >= 3 ? 2 : 1,
+				startArmor: (run.floor >= 3 ? 2 : 1) + Math.floor(baseArmor / 2),
 			},
 		];
 		if (run.floor >= 2) {
 			specs.push({
-				charId: resolveCharacterId([], guardCn),
+				charId: guardProf.charId,
 				label: guardCn,
-				hp: Math.max(3, Math.round(3.5 * hpScale)),
-				maxHp: Math.max(3, Math.round(3.5 * hpScale)),
-				extraDraw: 0,
+				hp: Math.max(3, Math.round(3.8 * hpScale)),
+				maxHp: Math.max(3, Math.round(3.8 * hpScale)),
+				extraDraw: Math.min(3, minionStartDraw),
 				isBoss: false,
-				extraSkills: [],
+				replaceSkills: guardProf.replaceSkills,
+				removeSkills: guardProf.removeSkills,
+				removeSkillNames: guardProf.removeSkillNames,
+				skipSkillIfHasName: guardProf.skipSkillIfHasName,
+				extraSkills: guardProf.extraSkills,
+				isVariant: guardProf.isVariant,
+				variantNote: guardProf.variantNote,
 				startEquips: [],
 				startArmor: 0,
 			});
 		}
-		return specs;
+		return finalizeEnemySpecs(specs, run, battle, diffCfg, floorIdx, spSnap, activeMeta);
 	}
 
 	// 3. 挑战（打劫）铁匠 / 卡牌商人 / 宝物商人（差异化技能、初始装备、护甲与货架实时联动）
 	if (battle.kind === "rob") {
 		const npcType = battle.npcType || "item_shop";
-		const bHp = Math.max(6, Math.round(diffCfg.bossHpBase[floorIdx] * 0.68));
+		const bHp = Math.max(7, Math.round(diffCfg.bossHpBase[floorIdx] * 0.72));
 		const diffArmor = run.difficulty === "hard" ? 2 : run.difficulty === "normal" ? 1 : 0;
-		const guardHp = Math.max(4, Math.round(4 * hpScale));
+		const guardHp = Math.max(4, Math.round(4.2 * hpScale));
 		const extraGuard = diffCfg.minionCount[floorIdx] >= 2 ? sampleUnique(realm.allies, 1) : [];
 		const cell = battle.r != null && battle.c != null ? run.map?.grid?.[battle.r]?.[battle.c] : null;
 		const safeEq = list => list.filter(s => s && resolveAvailableCardName(s[2]));
+		const mapExtraGuard = (cn, equips = []) => {
+			const prof = resolveRealmNpcProfile(realm, cn);
+			return {
+				charId: prof.charId,
+				label: cn,
+				hp: Math.max(3, Math.round(3.8 * hpScale)),
+				maxHp: Math.max(3, Math.round(3.8 * hpScale)),
+				extraDraw: Math.min(3, minionStartDraw),
+				isBoss: false,
+				replaceSkills: prof.replaceSkills,
+				removeSkills: prof.removeSkills,
+				removeSkillNames: prof.removeSkillNames,
+				skipSkillIfHasName: prof.skipSkillIfHasName,
+				extraSkills: prof.extraSkills,
+				isVariant: prof.isVariant,
+				variantNote: prof.variantNote,
+				startEquips: safeEq(equips),
+				startArmor: 0,
+			};
+		};
 
+		let robSpecs;
 		if (npcType === "blacksmith") {
 			const wep = pickSmithEquipSpec("weapon");
 			const arm = pickSmithEquipSpec("armor");
@@ -107,13 +317,14 @@ export function buildEnemySpecs(run, battle) {
 				["spade", 2, "bagua"],
 				["club", 2, "renwang"],
 			]);
-			return [
+			robSpecs = [
 				{
 					charId: "fh_npc_smith",
 					label: "隐世铁匠",
 					hp: bHp,
 					maxHp: bHp,
-					extraDraw: Math.min(2, extraDraw),
+					extraDraw: Math.min(4, extraDraw),
+					baseTurnDraw,
 					isBoss: true,
 					extraSkills: [],
 					startEquips: safeEq([wep, arm, hrs]),
@@ -124,36 +335,25 @@ export function buildEnemySpecs(run, battle) {
 					label: "锻炉重卫",
 					hp: guardHp,
 					maxHp: guardHp,
-					extraDraw: 0,
+					extraDraw: Math.min(3, minionStartDraw),
 					isBoss: false,
 					extraSkills: [],
 					startEquips: safeEq([guardArm]),
 					startArmor: 1,
 				},
-				...extraGuard.map(cn => ({
-					charId: resolveCharacterId([], cn),
-					label: cn,
-					hp: Math.max(3, Math.round(3.6 * hpScale)),
-					maxHp: Math.max(3, Math.round(3.6 * hpScale)),
-					extraDraw: 0,
-					isBoss: false,
-					extraSkills: [],
-					startEquips: safeEq([["spade", 6, "qinggang"]]),
-					startArmor: 0,
-				})),
+				...extraGuard.map(cn => mapExtraGuard(cn, [["spade", 6, "qinggang"]])),
 			];
-		}
-
-		if (npcType === "card_shop") {
+		} else if (npcType === "card_shop") {
 			const unsold = [...(cell?.data?.high || []), ...(cell?.data?.low || [])].filter(s => s && !s.sold && s.card).map(s => [s.card.suit || "spade", s.card.number || 7, s.card.name, s.card.nature || ""]);
 			const subEq = resolveAvailableCardName("muniu") ? ["diamond", 5, "muniu"] : ["spade", 5, "jueying"];
-			return [
+			robSpecs = [
 				{
 					charId: "fh_npc_merchant",
 					label: "卡牌商人·黑市大商",
 					hp: bHp,
 					maxHp: bHp,
-					extraDraw: Math.min(2, extraDraw),
+					extraDraw: Math.min(4, extraDraw),
+					baseTurnDraw,
 					isBoss: true,
 					extraSkills: ["fh_npc_huojia", "fh_npc_huandou", "fh_npc_qihuo"],
 					startEquips: safeEq([["spade", 2, "bagua"], subEq]),
@@ -165,65 +365,47 @@ export function buildEnemySpecs(run, battle) {
 					label: "黑市镖师",
 					hp: guardHp,
 					maxHp: guardHp,
-					extraDraw: 0,
+					extraDraw: Math.min(3, minionStartDraw),
 					isBoss: false,
 					extraSkills: [],
 					startEquips: safeEq([["club", 2, "renwang"]]),
 					startArmor: 1,
 				},
-				...extraGuard.map(cn => ({
-					charId: resolveCharacterId([], cn),
-					label: cn,
-					hp: Math.max(3, Math.round(3.6 * hpScale)),
-					maxHp: Math.max(3, Math.round(3.6 * hpScale)),
-					extraDraw: 0,
+				...extraGuard.map(cn => mapExtraGuard(cn)),
+			];
+		} else {
+			// item_shop：宝物商人（散财金印 + 鉴宝 + 1~2 件随机压箱底镇店秘宝）
+			const relicCount = run.difficulty === "easy" && run.floor <= 2 ? 1 : 2;
+			const relics = sampleUnique(MERCHANT_RELIC_SKILLS, relicCount);
+			const mountEq = resolveAvailableCardName("zhuahuang") ? ["heart", 13, "zhuahuang"] : ["diamond", 13, "zixin"];
+			robSpecs = [
+				{
+					charId: "fh_npc_merchant",
+					label: "宝物商人·黑市大商",
+					hp: bHp,
+					maxHp: bHp,
+					extraDraw: Math.min(4, extraDraw),
+					baseTurnDraw,
+					isBoss: true,
+					extraSkills: ["fh_npc_jinjia", "fh_npc_jianbao", ...relics],
+					startEquips: safeEq([["club", 1, "baiyin"], mountEq]),
+					startArmor: 2 + diffArmor,
+				},
+				{
+					charId: "fh_npc_guard",
+					label: "秘宝护卫",
+					hp: guardHp,
+					maxHp: guardHp,
+					extraDraw: Math.min(3, minionStartDraw),
 					isBoss: false,
 					extraSkills: [],
-					startEquips: [],
-					startArmor: 0,
-				})),
+					startEquips: safeEq([["spade", 2, "bagua"]]),
+					startArmor: 1,
+				},
+				...extraGuard.map(cn => mapExtraGuard(cn)),
 			];
 		}
-
-		// item_shop：宝物商人（散财金印 + 鉴宝 + 1~2 件随机压箱底镇店秘宝）
-		const relicCount = run.difficulty === "easy" && run.floor <= 2 ? 1 : 2;
-		const relics = sampleUnique(MERCHANT_RELIC_SKILLS, relicCount);
-		const mountEq = resolveAvailableCardName("zhuahuang") ? ["heart", 13, "zhuahuang"] : ["diamond", 13, "zixin"];
-		return [
-			{
-				charId: "fh_npc_merchant",
-				label: "宝物商人·黑市大商",
-				hp: bHp,
-				maxHp: bHp,
-				extraDraw: Math.min(2, extraDraw),
-				isBoss: true,
-				extraSkills: ["fh_npc_jinjia", "fh_npc_jianbao", ...relics],
-				startEquips: safeEq([["club", 1, "baiyin"], mountEq]),
-				startArmor: 2 + diffArmor,
-			},
-			{
-				charId: "fh_npc_guard",
-				label: "秘宝护卫",
-				hp: guardHp,
-				maxHp: guardHp,
-				extraDraw: 0,
-				isBoss: false,
-				extraSkills: [],
-				startEquips: safeEq([["spade", 2, "bagua"]]),
-				startArmor: 1,
-			},
-			...extraGuard.map(cn => ({
-				charId: resolveCharacterId([], cn),
-				label: cn,
-				hp: Math.max(3, Math.round(3.6 * hpScale)),
-				maxHp: Math.max(3, Math.round(3.6 * hpScale)),
-				extraDraw: 0,
-				isBoss: false,
-				extraSkills: [],
-				startEquips: [],
-				startArmor: 0,
-			})),
-		];
+		return finalizeEnemySpecs(robSpecs, run, battle, diffCfg, floorIdx, spSnap, activeMeta);
 	}
 
 	const teamSkills = [];
@@ -234,37 +416,57 @@ export function buildEnemySpecs(run, battle) {
 	// 4. 首领 BOSS 战
 	if (battle.kind === "boss") {
 		const bossHp = diffCfg.bossHpBase[floorIdx];
-		let bossSkills = [...(realm.boss.skills || []), ...teamSkills];
+		let bossSkills = [...(realm.boss.skills || []), ...resolveOptionalSkills(realm.boss.optionalSkills), ...teamSkills];
 		if (isHighTier && realm.highBossSkills) bossSkills.push(...realm.highBossSkills);
 		if (isHighTier && realm.highBossRemoveSkills) {
 			bossSkills = bossSkills.filter(sk => !realm.highBossRemoveSkills.includes(sk));
 		}
+		const bossIsVariant = Boolean(realm.boss.replaceSkills || realm.boss.removeSkills?.length || realm.boss.removeSkillNames?.length || realm.boss.note);
 		const specs = [
 			{
 				charId: resolveCharacterId(realm.boss.candidates, realm.boss.name),
 				label: realm.boss.name,
 				hp: bossHp,
 				maxHp: bossHp,
-				extraDraw: Math.min(6, extraDraw + (run.difficulty === "hard" ? 2 : 1)),
+				extraDraw: extraDraw + (run.difficulty === "hard" ? 2 : 1),
+				baseTurnDraw,
+				extraSlash: run.difficulty === "hard" && run.floor >= 4 ? 1 : 0,
+				startArmor: baseArmor,
 				isBoss: true,
+				replaceSkills: Boolean(realm.boss.replaceSkills),
+				removeSkills: realm.boss.removeSkills || [],
+				removeSkillNames: realm.boss.removeSkillNames || [],
+				skipSkillIfHasName: realm.boss.skipSkillIfHasName || null,
 				extraSkills: [...new Set(bossSkills)],
+				isVariant: bossIsVariant,
+				variantNote: realm.boss.note || "",
 			},
 		];
 
 		const allyCount = Math.min(4, diffCfg.bossAllyCount[floorIdx]);
 		const usedNames = new Set([realm.boss.name]);
+		const allyStartDraw = Math.max(minionStartDraw, Math.floor(extraDraw * 0.55));
+		const allyArmor = run.difficulty === "hard" && run.floor >= 4 ? 1 : 0;
 		for (const sp of realm.specialAllies || []) {
 			if (specs.length - 1 >= allyCount) break;
-			const charId = sp.isCustom ? sp.isCustom : resolveCharacterId(sp.candidates || [], sp.name);
-			const aHp = Math.max(3, Math.round(bossHp * 0.42));
+			const prof = resolveRealmNpcProfile(realm, sp.name, sp);
+			const aHp = Math.max(4, Math.round(bossHp * 0.44));
+			const skills = prof.noTeamSkills ? prof.extraSkills : [...new Set([...prof.extraSkills, ...teamSkills])];
 			specs.push({
-				charId,
+				charId: prof.charId,
 				label: sp.name,
 				hp: aHp,
 				maxHp: aHp,
-				extraDraw: Math.min(3, Math.floor(extraDraw / 2)),
+				extraDraw: allyStartDraw,
+				startArmor: allyArmor,
 				isBoss: false,
-				extraSkills: [...new Set([...(sp.skills || []), ...teamSkills])],
+				replaceSkills: prof.replaceSkills,
+				removeSkills: prof.removeSkills,
+				removeSkillNames: prof.removeSkillNames,
+				skipSkillIfHasName: prof.skipSkillIfHasName,
+				extraSkills: skills,
+				isVariant: prof.isVariant,
+				variantNote: prof.variantNote,
 			});
 			usedNames.add(sp.name);
 		}
@@ -273,32 +475,44 @@ export function buildEnemySpecs(run, battle) {
 			Math.max(0, allyCount - (specs.length - 1))
 		);
 		for (const cn of restNames) {
-			const aHp = Math.max(3, Math.round(bossHp * 0.36));
+			const prof = resolveRealmNpcProfile(realm, cn);
+			const aHp = Math.max(3, Math.round(bossHp * 0.38));
+			const skills = prof.noTeamSkills ? prof.extraSkills : [...new Set([...prof.extraSkills, ...teamSkills])];
 			specs.push({
-				charId: resolveCharacterId([], cn),
+				charId: prof.charId,
 				label: cn,
 				hp: aHp,
 				maxHp: aHp,
-				extraDraw: Math.min(2, Math.floor(extraDraw / 2)),
+				extraDraw: allyStartDraw,
+				startArmor: allyArmor,
 				isBoss: false,
-				extraSkills: [...new Set(teamSkills)],
+				replaceSkills: prof.replaceSkills,
+				removeSkills: prof.removeSkills,
+				removeSkillNames: prof.removeSkillNames,
+				skipSkillIfHasName: prof.skipSkillIfHasName,
+				extraSkills: skills,
+				isVariant: prof.isVariant,
+				variantNote: prof.variantNote,
 			});
 		}
-		return specs;
+		return finalizeEnemySpecs(specs, run, battle, diffCfg, floorIdx, spSnap, activeMeta);
 	}
 
-	// 5. 普通敌人 / 精英敌人（含奇遇事件专属头目机制与初始装备）
+	// 5. 普通敌人 / 精英敌人（全员起手牌随难度与层数增长，且自动生效本境 npcOverrides 专属魔改！）
 	const isElite = battle.kind === "elite" || battle.elite;
 	const count = Math.min(4, diffCfg.minionCount[floorIdx] + (isElite ? 1 : 0));
 	const chosen = sampleUnique(realm.allies, count);
 	const evKind = battle.eventBattleKind || "";
 	const safeEq = list => list.filter(s => s && resolveAvailableCardName(s[2]));
-	return chosen.map((cn, idx) => {
-		const base = isElite ? 5.2 : 3.6;
-		const hp = Math.max(2, Math.round(base * hpScale * (idx === 0 && isElite ? 1.35 : 1)));
-		const skills = isElite ? [...new Set(teamSkills)] : [];
+	const specs = chosen.map((cn, idx) => {
+		const prof = resolveRealmNpcProfile(realm, cn);
+		const base = isElite ? 5.4 : 3.8;
+		const hp = Math.max(3, Math.round(base * hpScale * (idx === 0 && isElite ? 1.35 : 1)));
+		const isLeader = idx === 0 && (isElite || Boolean(evKind));
+		const skills = [...prof.extraSkills];
+		if (isElite && !prof.noTeamSkills) skills.push(...teamSkills);
 		let startEquips = [];
-		let startArmor = 0;
+		let startArmor = isLeader ? Math.max(0, baseArmor - (run.floor <= 2 ? 0 : 1)) : 0;
 		let label = cn;
 		if (idx === 0 && evKind === "bandit") {
 			label = `${cn}（匪首）`;
@@ -307,7 +521,7 @@ export function buildEnemySpecs(run, battle) {
 				["spade", 1, "guding"],
 				["heart", 5, "chitu"],
 			]);
-			startArmor = 1;
+			startArmor = Math.max(1, startArmor + 1);
 		} else if (idx === 0 && evKind === "arena") {
 			label = `${cn}（擂主）`;
 			skills.push("fh_egg_jiaoyi");
@@ -315,45 +529,60 @@ export function buildEnemySpecs(run, battle) {
 				["diamond", 12, "fangtian"],
 				["club", 2, "renwang"],
 			]);
-			startArmor = 2;
+			startArmor = Math.max(2, startArmor + 1);
 		}
 		return {
-			charId: resolveCharacterId([], cn),
+			charId: prof.charId,
 			label,
 			hp,
 			maxHp: hp,
-			extraDraw: idx === 0 && (isElite || evKind) ? Math.min(3, extraDraw + (evKind === "arena" ? 1 : 0)) : 0,
-			isBoss: (isElite || Boolean(evKind)) && idx === 0,
+			extraDraw: isLeader ? extraDraw + (evKind === "arena" ? 1 : 0) : minionStartDraw,
+			baseTurnDraw: isLeader && isElite ? baseTurnDraw : 0,
+			isBoss: isLeader,
+			replaceSkills: prof.replaceSkills,
+			removeSkills: prof.removeSkills,
+			removeSkillNames: prof.removeSkillNames,
+			skipSkillIfHasName: prof.skipSkillIfHasName,
 			extraSkills: [...new Set(skills)],
+			isVariant: prof.isVariant,
+			variantNote: prof.variantNote,
 			startEquips,
 			startArmor,
 		};
 	});
+	return finalizeEnemySpecs(specs, run, battle, diffCfg, floorIdx, spSnap, activeMeta);
 }
 
 /** 预览某场战斗敌方简报（供战前备战面板显示），并冻结阵容确保侦察与开战一致 */
 export function previewEnemySummary(run, battle) {
 	const cell = battle.r != null && battle.c != null ? run.map?.grid?.[battle.r]?.[battle.c] : null;
-	if (!battle._frozenSpecs) {
-		if (cell?.data?.frozenSpecs?.length && battle.kind !== "rob" && battle.kind !== "recruit") {
+	const { sig, snap, meta } = getAdaptiveCacheSig(run);
+	const canCache = battle.kind !== "rob" && battle.kind !== "recruit";
+	if (!battle._frozenSpecs || battle._adaptiveSig !== sig) {
+		if (canCache && cell?.data?.frozenSpecs?.length && cell.data.frozenAdaptiveSig === sig) {
 			battle._frozenSpecs = cell.data.frozenSpecs;
+			battle._adaptiveSig = sig;
 		} else {
-			battle._frozenSpecs = buildEnemySpecs(run, battle);
-			if (cell && battle.kind !== "rob" && battle.kind !== "recruit") {
+			battle._frozenSpecs = buildEnemySpecs(run, battle, { spiritSnapshot: snap, meta });
+			battle._adaptiveSig = sig;
+			if (cell && canCache) {
 				cell.data = cell.data || {};
 				cell.data.frozenSpecs = battle._frozenSpecs;
+				cell.data.frozenAdaptiveSig = sig;
 				saveRun(run);
 			}
 		}
 	}
 	return battle._frozenSpecs.map(s => {
-		const charDef = lib.character?.[s.charId];
-		const innate = s.charId?.startsWith("fh_npc_") ? (Array.isArray(charDef?.skills) ? charDef.skills : Array.isArray(charDef?.[3]) ? charDef[3] : []) : [];
-		const allSkillIds = [...new Set([...innate, ...(s.extraSkills || [])])];
-		const skillDetails = allSkillIds.map(id => ({
+		const { keptInnate, extra } = resolveEffectiveEnemySkills(s.charId, s);
+		// 自定义 NPC 与魔改角色展示全部实际生效技能，常规武将重点展示附加/境域技能（避免冗长）
+		const showInnate = s.charId?.startsWith("fh_npc_") || s.isVariant ? keptInnate : [];
+		const visibleIds = [...new Set([...showInnate, ...extra])].filter(id => id !== "fh_diff_pressure");
+		const skillDetails = visibleIds.map(id => ({
 			id,
 			name: lib.translate?.[id] || id,
 			desc: lib.translate?.[`${id}_info`] || "",
+			isCustom: id.startsWith("fh_") || extra.includes(id),
 		}));
 		const startEquips = (s.startEquips || [])
 			.map(eq => {
@@ -366,8 +595,14 @@ export function previewEnemySummary(run, battle) {
 			name: s.label,
 			hp: s.hp,
 			startArmor: s.startArmor || 0,
+			startHand: 4 + (s.extraDraw || 0),
+			turnDraw: s.pressure?.turnDraw || 0,
+			extraSlash: s.pressure?.extraSlash || 0,
 			startEquips,
 			isBoss: s.isBoss,
+			isVariant: Boolean(s.isVariant),
+			variantNote: s.variantNote || "",
+			adaptiveInfo: s.adaptiveInfo || null,
 			skills: skillDetails.map(d => d.name),
 			skillDetails,
 			shopStockCount: Array.isArray(s.shopCardStock) ? s.shopCardStock.length : null,
@@ -795,7 +1030,8 @@ export async function launchBattle(run, battle, startEvent = null) {
 
 	const diffCfg = DIFFICULTIES[run.difficulty] || DIFFICULTIES.easy;
 	const spirit = SPIRIT_MAP[run.spiritId] || SPIRIT_MAP.none;
-	const enemySpecs = battle._frozenSpecs || buildEnemySpecs(run, battle);
+	const { sig: activeAdaptiveSig, snap: liveSpSnap, meta: liveMeta } = getAdaptiveCacheSig(run);
+	const enemySpecs = battle._frozenSpecs && (!battle._adaptiveSig || battle._adaptiveSig === activeAdaptiveSig) ? battle._frozenSpecs : buildEnemySpecs(run, battle, { spiritSnapshot: liveSpSnap, meta: liveMeta });
 
 	// 决定是否携带副将（严格还原：独立友方单位，固定 AI 托管）
 	const deputyInst = run.selectedDeputyUid ? run.deputies.find(d => d.uid === run.selectedDeputyUid && d.usesLeft > 0) : null;
@@ -964,7 +1200,7 @@ export async function launchBattle(run, battle, startEvent = null) {
 		recordStat("deputyUsed", 1, true, run.difficulty);
 	}
 
-	// 分配敌方角色
+	// 分配敌方角色（严格支持 replaceSkills / removeSkills / removeSkillNames / skipSkillIfHasName / fh_diff_pressure 与自定义展示名）
 	let bossPlayer = null;
 	for (const spec of enemySpecs) {
 		const ep = game.players[seatIdx++];
@@ -973,7 +1209,24 @@ export async function launchBattle(run, battle, startEvent = null) {
 		ep.identityShown = true;
 		ep.ai.shown = 1;
 		ep._fhIsBoss = !!spec.isBoss;
+		ep._fhDisplayName = spec.label || "";
+		ep._fhPressure = spec.pressure ? { ...spec.pressure } : null;
 		ep.init(spec.charId);
+		if (spec.label && lib.translate?.[spec.charId] !== spec.label && ep.node?.name) {
+			try {
+				ep.node.name.innerHTML = typeof get.verticalStr === "function" ? get.verticalStr(spec.label) : spec.label;
+			} catch {
+				// 忽略自定义皮肤 DOM 差异
+			}
+		}
+		// 同步移除被境域魔改替换/剔除的原武将固有技能
+		const { keptInnate, extra } = resolveEffectiveEnemySkills(spec.charId, spec);
+		if (spec.replaceSkills || spec.removeSkills?.length || spec.removeSkillNames?.length) {
+			const keepSet = new Set(keptInnate);
+			for (const sk of [...(Array.isArray(ep.skills) ? ep.skills : [])]) {
+				if (!keepSet.has(sk)) ep.removeSkill(sk);
+			}
+		}
 		ep.maxHp = spec.maxHp;
 		ep.hp = spec.hp;
 		ep.update();
@@ -986,13 +1239,15 @@ export async function launchBattle(run, battle, startEvent = null) {
 		ep._fhStartEquips = Array.isArray(spec.startEquips) ? spec.startEquips.slice() : [];
 		ep.setIdentity(spec.isBoss ? "首" : "敌");
 		ep.node.identity.dataset.color = "fan";
-		for (const sk of spec.extraSkills) {
+		for (const sk of extra) {
 			if (lib.skill[sk]) ep.addSkill(sk);
 		}
 		ep.addSkill("fh_bingjin");
 		ep._fhExtraDraw = spec.extraDraw || 0;
 		if (spec.isBoss && !bossPlayer) bossPlayer = ep;
 	}
+	// 全场技能挂载完成后再同步一次无选择自动发动（覆盖所有动态挂载的 fh_* 锁定技）
+	syncAutoTriggerPassiveSkills(isAutoTriggerPassiveSkillsEnabled());
 
 	saveRun(run);
 

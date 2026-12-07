@@ -390,10 +390,60 @@ export function rollProb(run, basePercent) {
 	return Math.random() * 100 < getEffectiveProb(run, basePercent);
 }
 
-/** 获取当前难度下允许出现的道具池（自动排除已持有的被动道具与非困难模式的乐舞套） */
-export function getAvailableItemPool(run, { type = null, quality = null, minQuality = null, set = null, excludeOwnedPassive = true, excludeCurrentActive = false } = {}) {
+function toIdSet(input) {
+	if (!input) return null;
+	if (input instanceof Set) return input;
+	if (Array.isArray(input)) return new Set(input.filter(Boolean));
+	try {
+		return new Set([...input].filter(Boolean));
+	} catch {
+		return null;
+	}
+}
+
+/** 收集当前层地图已初始化且未售罄/未领取的宝物商人、宝物台展示中的道具 ID（用于跨建筑软排重） */
+export function collectFloorDisplayedItemIds(run, skipCell = null) {
+	const ids = new Set();
+	const grid = run?.map?.grid;
+	if (!Array.isArray(grid)) return ids;
+	for (const row of grid) {
+		if (!Array.isArray(row)) continue;
+		for (const cell of row) {
+			if (!cell || cell === skipCell || !cell.data?.initialized) continue;
+			if (cell.type === "item_shop" && !cell.data.robbed) {
+				for (const s of [...(cell.data.high || []), ...(cell.data.low || [])]) {
+					if (s && !s.sold && s.kind !== "deputy" && s.itemId) ids.add(s.itemId);
+				}
+			} else if (cell.type === "treasure" && !cell.data.picked && Array.isArray(cell.data.choices)) {
+				for (const id of cell.data.choices) {
+					if (id) ids.add(id);
+				}
+			}
+		}
+	}
+	return ids;
+}
+
+/** 抽取一张尽量不与 excludeNames 重名的卡牌元组（若池内全重名则安全回退） */
+export function rollUniqueCardTuple(poolKind = "all", excludeNames = null) {
+	const skip = toIdSet(excludeNames);
+	let last = rollCardTuple(poolKind);
+	if (!skip || skip.size === 0) return last;
+	for (let i = 0; i < 28; i++) {
+		const cand = i === 0 ? last : rollCardTuple(poolKind);
+		last = cand;
+		const cardName = Array.isArray(cand) ? cand[2] : cand?.name;
+		if (cardName && !skip.has(cardName)) return cand;
+	}
+	return last;
+}
+
+/** 获取当前难度下允许出现的道具池（默认排除已持有被动、当前装备主动、非困难模式乐舞套与显式 excludeIds） */
+export function getAvailableItemPool(run, { type = null, quality = null, minQuality = null, set = null, excludeOwnedPassive = true, excludeCurrentActive = true, excludeCollected = false, excludeIds = null } = {}) {
 	const allowYuewu = run.difficulty === "hard" || getExtConfig("yuewu_all_diff", false);
 	const ownedPassives = new Set(run.passives || []);
+	const collectedSet = excludeCollected ? new Set(run.collectedItems || []) : null;
+	const hardSkip = toIdSet(excludeIds);
 	const qRank = { 普通: 1, 稀有: 2, 传说: 3 };
 	return ITEMS.filter(it => {
 		if (!allowYuewu && it.set === "yuewu") return false;
@@ -401,17 +451,17 @@ export function getAvailableItemPool(run, { type = null, quality = null, minQual
 		if (quality && it.quality !== quality) return false;
 		if (minQuality && (qRank[it.quality] || 1) < (qRank[minQuality] || 1)) return false;
 		if (set && it.set !== set) return false;
+		if (hardSkip && hardSkip.has(it.id)) return false;
 		if (excludeOwnedPassive && it.type === "被动" && ownedPassives.has(it.id)) return false;
 		if (excludeCurrentActive && it.type === "主动" && run.activeItem === it.id) return false;
+		if (collectedSet && it.type !== "消耗" && collectedSet.has(it.id)) return false;
 		return true;
 	});
 }
 
-/** 按品质权重随机抽取道具（残暴值越高，高级道具权重越高） */
-export function pickWeightedItem(run, opts = {}) {
-	const pool = getAvailableItemPool(run, opts);
+function drawWeightedFromPool(run, pool, highTier = false) {
 	if (!pool.length) return null;
-	const luck = ((run.canbao || 0) * 0.22 + (opts.highTier ? 28 : 0)) / 100;
+	const luck = ((run.canbao || 0) * 0.22 + (highTier ? 28 : 0)) / 100;
 	const weighted = pool.map(it => {
 		let w = QUALITY_META[it.quality]?.weight || 30;
 		if (it.quality === "传说") w *= 1 + luck * 2.2;
@@ -427,16 +477,45 @@ export function pickWeightedItem(run, opts = {}) {
 	return weighted[weighted.length - 1].it;
 }
 
+/**
+ * 按品质权重随机抽取道具（残暴值越高，高级道具权重越高）
+ * 去重分级：严格排除 excludeIds 与当前持有（被动 + 当前主动）；
+ * 对主/被动道具默认优先排除本局已收集（run.collectedItems）及 softExcludeIds，池耗尽时逐级优雅回退但始终保留 excludeIds。
+ */
+export function pickWeightedItem(run, opts = {}) {
+	const { softExcludeIds = null, excludeCollected = opts.type === "消耗" ? false : undefined, highTier = false, ...baseOpts } = opts;
+	const hardSkip = toIdSet(baseOpts.excludeIds);
+	const softSkip = toIdSet(softExcludeIds);
+	const mergedSkip = softSkip && softSkip.size ? new Set([...(hardSkip || []), ...softSkip]) : hardSkip;
+
+	const preferUncollected = excludeCollected !== false;
+	const strictUncollected = excludeCollected === true;
+	const tryPool = (useUncollected, useSoft) =>
+		getAvailableItemPool(run, {
+			...baseOpts,
+			excludeCollected: useUncollected,
+			excludeIds: useSoft ? mergedSkip : hardSkip,
+		});
+
+	let pool = [];
+	if (preferUncollected && softSkip?.size) pool = tryPool(true, true);
+	if (!pool.length && preferUncollected) pool = tryPool(true, false);
+	if (!pool.length && !strictUncollected && softSkip?.size) pool = tryPool(false, true);
+	if (!pool.length && !strictUncollected) pool = tryPool(false, false);
+	// 若调用方要求 excludeCollected:true 但全图鉴已收集完，仍安全回退到未持有池避免返回 null 卡死
+	if (!pool.length && strictUncollected) pool = tryPool(false, false);
+	return drawWeightedFromPool(run, pool, highTier);
+}
+
+/** 抽取 count 件互不重复的加权道具（精准累进 excludeIds，绝不重复） */
 export function rollItemChoices(run, count = 3, opts = {}) {
 	const chosen = [];
-	const seen = new Set();
-	for (let i = 0; i < 60 && chosen.length < count; i++) {
-		const it = pickWeightedItem(run, opts);
+	const seen = new Set(toIdSet(opts.excludeIds) || []);
+	for (let i = 0; i < count; i++) {
+		const it = pickWeightedItem(run, { ...opts, excludeIds: seen });
 		if (!it) break;
-		if (!seen.has(it.id)) {
-			seen.add(it.id);
-			chosen.push(it);
-		}
+		seen.add(it.id);
+		chosen.push(it);
 	}
 	return chosen;
 }

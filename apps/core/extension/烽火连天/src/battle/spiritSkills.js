@@ -230,6 +230,7 @@ function buildEquipSkills() {
 			skills[eq.skillId] = {
 				charlotte: true,
 				forced: true,
+				priority: -1, // 晚于常规加法增伤触发，确保先叠到 minDmg 阈值再享刀类加伤
 				trigger: { source: "damageBegin2" },
 				filter: (e, player) => e.num >= (p.minDmg || 3) && getTurnCnt(player, eq.skillId) < limit,
 				async content(_e, trigger, player) {
@@ -264,6 +265,7 @@ function buildEquipSkills() {
 			skills[eq.skillId] = {
 				charlotte: true,
 				forced: true,
+				priority: 1, // 有限次免费减伤：排在无限次减伤(2)之后、代价转化(-2)之前
 				trigger: { player: "damageBegin4" },
 				filter: (e, player) => e.num >= (p.minDmg || 2) && getTurnCnt(player, eq.skillId) < limit,
 				async content(_e, trigger, player) {
@@ -324,6 +326,7 @@ export const spiritSkills = {
 		charlotte: true,
 		superCharlotte: true,
 		forced: true,
+		priority: 4, // 先于阈值型武器加伤(-1)结算
 		mod: {
 			maxHandcard(player, num) {
 				const a = snap(player).attrPoints || {};
@@ -364,6 +367,7 @@ export const spiritSkills = {
 		forced: true,
 		silent: true,
 		popup: false,
+		priority: 1, // damageBegin2 早于刀类阈值(-1)，damageBegin4 晚于无限次免费减伤(2)早于代价转化(-2)
 		mod: {
 			maxHandcard(player, num) {
 				return num + (snap(player).affixTotals?.max_hand || 0);

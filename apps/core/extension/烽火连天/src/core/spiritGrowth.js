@@ -27,7 +27,96 @@ export function ensureGrowth(meta) {
 	if (!meta.growth.spirits || typeof meta.growth.spirits !== "object") meta.growth.spirits = {};
 	if (!Array.isArray(meta.growth.equipBag)) meta.growth.equipBag = [];
 	if (meta.growth.enableGrowthInBattle === undefined) meta.growth.enableGrowthInBattle = true;
+	if (meta.growth.adaptiveScale === undefined) meta.growth.adaptiveScale = true;
 	return meta.growth;
+}
+
+/** 是否启用「将灵威压（动态难度平衡）」（需扩展配置与家园开关均未关闭） */
+export function isAdaptiveGrowthScaleEnabled(metaOrNull = null) {
+	if (!getExtConfig("adaptive_growth_scale", true)) return false;
+	const meta = metaOrNull || loadMeta();
+	return meta?.growth?.adaptiveScale !== false;
+}
+
+const EQUIP_POWER_WEIGHT = { common: 2, rare: 4, epic: 6, legend: 9 };
+const AFFIX_POWER_WEIGHT = { white: 0.5, green: 1, blue: 1.5, purple: 2.5, red: 4 };
+
+/** 根据将灵快照计算透明战力分（0~100；零养成/纯净挑战为 0） */
+export function calcGrowthPowerScore(spSnap) {
+	if (!spSnap || !spSnap.enabled || !spSnap.spiritId || spSnap.spiritId === "none") return 0;
+	const def = SPIRIT_MAP[spSnap.spiritId];
+	const maxLv = Math.max(1, def?.maxLevel || 100);
+	const lvRatio = Math.max(0, Math.min(1, ((spSnap.level || 1) - 1) / Math.max(1, maxLv - 1)));
+	const lvScore = lvRatio * 14 + Math.max(0, spSnap.qualityIndex || 0) * 3;
+	const stageScore = Math.max(0, spSnap.stage || 0) * 4;
+	const spentAttrs = Object.values(spSnap.attrPoints || {}).reduce((s, v) => s + Math.max(0, Number(v) || 0), 0);
+	const attrScore = Math.min(25, spentAttrs) * 1.4;
+	let equipScore = 0;
+	let affixScore = 0;
+	for (const eq of spSnap.equips || []) {
+		equipScore += EQUIP_POWER_WEIGHT[eq.quality] || 2;
+		for (const af of eq.affixes || []) {
+			affixScore += AFFIX_POWER_WEIGHT[af.tier] || 0.5;
+		}
+	}
+	const raw = lvScore + stageScore + attrScore + equipScore + affixScore;
+	// 低于 3 分视作新手起步，不施加任何威压补偿
+	if (raw < 3) return 0;
+	return Math.min(100, Math.round(raw));
+}
+
+/**
+ * 计算局外养成触发的「将灵威压」动态敌方补偿（不削弱玩家装备，且玩家成长收益始终显著高于敌方补偿）
+ * 返回值含：active, score, diffWeight, hpMult, hpBonusPct, extraArmor, extraStartDraw, extraTurnDraw, rewardBonusPct
+ */
+export function calcAdaptiveEnemyBonus(run, spSnap, { isBoss = false, isElite = false, kind = "minion", floorIdx = 0, meta = null } = {}) {
+	const zero = {
+		active: false,
+		score: 0,
+		effectiveScore: 0,
+		hpMult: 1,
+		hpBonusPct: 0,
+		extraArmor: 0,
+		extraStartDraw: 0,
+		extraTurnDraw: 0,
+		rewardBonusPct: 0,
+	};
+	if (!run || !isAdaptiveGrowthScaleEnabled(meta)) return zero;
+	const score = calcGrowthPowerScore(spSnap);
+	if (score < 4) return zero;
+	// 华容道五虎将严格维持原版 4 血彩蛋，不吃血量/护甲膨胀
+	if (kind === "huarong") return { ...zero, score };
+
+	const diffWeight = run.difficulty === "hard" ? 1.0 : run.difficulty === "normal" ? 0.5 : 0.2;
+	const effective = score * diffWeight;
+	const rewardBonusPct = Math.round(effective * 0.55);
+	// 前层补偿略高以解决“满配进困难 1 层像打木桩”，高层逐步收敛防止 99 血过度膨胀
+	const earlyWeight = Math.max(0.45, 1 - Math.max(0, floorIdx) * 0.09);
+	const ratio = (effective / 100) * earlyWeight;
+
+	const baseHpPct = isBoss ? 0.5 : isElite ? 0.58 : 0.62;
+	const hpBonusPct = Math.round(ratio * baseHpPct * 100);
+	const hpMult = 1 + hpBonusPct / 100;
+
+	const armorCap = isBoss ? 3 : isElite ? 2 : 1;
+	const extraArmor = Math.min(armorCap, Math.floor((effective / 100) * (armorCap + 0.65)));
+
+	const drawCap = isBoss ? 3 : isElite ? 2 : 1;
+	const extraStartDraw = Math.min(drawCap, Math.floor((effective / 100) * (drawCap + 0.45)));
+
+	const extraTurnDraw = (isBoss || isElite) && effective >= 55 ? 1 : 0;
+	const active = hpBonusPct > 0 || extraArmor > 0 || extraStartDraw > 0 || extraTurnDraw > 0;
+	return {
+		active,
+		score,
+		effectiveScore: Math.round(effective),
+		hpMult,
+		hpBonusPct,
+		extraArmor,
+		extraStartDraw,
+		extraTurnDraw,
+		rewardBonusPct,
+	};
 }
 
 /** 判断是否处于沙盒自由养成模式（任一开关开启即生效） */
@@ -705,10 +794,12 @@ export function buildSpiritSnapshot(metaOrNull, spiritId) {
 
 // ======================== 战局结算与成就资源发放 ========================
 
-/** 按难度、到达层数、胜场/首领击杀与是否通关结算将灵养成资源 */
+/** 按难度、到达层数、胜场/首领击杀、将灵威压加成与是否通关结算将灵养成资源 */
 export function grantRunEndResources(meta, run, victory) {
 	const g = ensureGrowth(meta);
-	const mult = run.difficulty === "hard" ? 2.2 : run.difficulty === "normal" ? 1.5 : 1.0;
+	const baseMult = run.difficulty === "hard" ? 2.2 : run.difficulty === "normal" ? 1.5 : 1.0;
+	const adaptiveBonusPct = Math.max(0, Math.min(60, Math.round(run.adaptiveRewardBonusPct || 0)));
+	const mult = baseMult * (1 + adaptiveBonusPct / 100);
 	const floor = Math.max(1, run.floor || 1);
 	const wins = run.stats?.battlesWon || 0;
 	const bosses = run.stats?.bossesDefeated || 0;
@@ -727,6 +818,7 @@ export function grantRunEndResources(meta, run, victory) {
 	for (const [k, v] of Object.entries(rewards)) {
 		if (v > 0) g.resources[k] = (g.resources[k] || 0) + v;
 	}
+	if (adaptiveBonusPct > 0) rewards.adaptiveBonusPct = adaptiveBonusPct;
 	return rewards;
 }
 

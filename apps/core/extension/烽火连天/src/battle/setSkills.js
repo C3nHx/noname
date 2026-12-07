@@ -146,6 +146,7 @@ export const setSkills = {
 	},
 	fh_set_renai_6: {
 		charlotte: true,
+		priority: 4, // 限伤封顶至 1：先于免费 -1(2/1) 结算，使 4 伤 → 限 1 → 减至 0 取消
 		trigger: { player: "damageBegin4" },
 		filter(event, player) {
 			return event.num > 1 && player.countCards("h") > 0;

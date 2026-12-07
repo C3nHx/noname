@@ -25,6 +25,12 @@ const COMPACT_EXACT_IDS = new Set(["fh_bingjin", "fh_private_pile", "fh_equip_af
 const savedConfig = new Map();
 /** 已改写 nopop 的技能原始状态快照 */
 const savedSkillNopop = new Map();
+/** 已改写 silent/popup/content 以自动发动的纯自动烽火技能快照 */
+const savedSkillAutoTrigger = new Map();
+/** 检测技能 content 是否含玩家交互选择（含交互者保留显式触发提示，不静默自动） */
+const INTERACTIVE_CONTENT_RE = /\bchoose(?:Target|Card|Control|Button|Bool|ToDiscard|CardTarget|PlayerCard|ToMove|ToCompare|ToGive|ToGuanxing)\b/;
+/** 检测技能 content 是否已自行输出技能播报 */
+const HAS_SELF_LOG_RE = /\b(?:logSkill|logSp)\s*\(/;
 /** 已包装引擎方法的原始引用 */
 const origMethods = {
 	countChoose: null,
@@ -59,6 +65,85 @@ export function isCompactPassiveSkillsEnabled() {
 		return _status.fhCompactPassiveSkills;
 	}
 	return lib?.config?.[`extension_${EXTENSION_NAME}_compact_passive_skills`] !== false;
+}
+
+/** 是否启用“无额外选择技能自动发动”（支持战内实时切换，默认读取扩展配置 true） */
+export function isAutoTriggerPassiveSkillsEnabled() {
+	if (typeof _status.fhAutoTriggerPassiveSkills === "boolean") {
+		return _status.fhAutoTriggerPassiveSkills;
+	}
+	return lib?.config?.[`extension_${EXTENSION_NAME}_auto_trigger_passive_skills`] !== false;
+}
+
+/** 判断某技能是否属于可静默自动按优先级结算的无选择烽火触发技 */
+export function isAutoTriggerableFenghuoSkill(skillId, info = lib?.skill?.[skillId]) {
+	if (!skillId || typeof skillId !== "string" || !skillId.startsWith("fh_")) return false;
+	if (!info || typeof info !== "object") return false;
+	if (!info.forced || !info.trigger) return false;
+	if (info.cost || info.enable || info.viewAs) return false;
+	// 已原生标记 silent 的技能（含 98 个将灵技与多分支清理技）保持原样，不二次包装
+	if (info.silent && !savedSkillAutoTrigger.has(skillId)) return false;
+	if (typeof info.content !== "function") return false;
+	const origFn = savedSkillAutoTrigger.get(skillId)?.content || info.content;
+	const src = Function.prototype.toString.call(origFn);
+	if (INTERACTIVE_CONTENT_RE.test(src)) return false;
+	return true;
+}
+
+/** 还原所有被自动发动开关临时改写的烽火技能定义 */
+export function restoreAllAutoTriggerSkills() {
+	for (const [skillId, entry] of savedSkillAutoTrigger.entries()) {
+		const info = lib?.skill?.[skillId];
+		if (!info) continue;
+		if (entry.hadSilent) info.silent = entry.silent;
+		else delete info.silent;
+		if (entry.hadPopup) info.popup = entry.popup;
+		else delete info.popup;
+		info.content = entry.content;
+	}
+	savedSkillAutoTrigger.clear();
+}
+
+/** 同步所有无选择烽火锁定技的自动发动状态（设为 silent+popup:false 消除 arrangeTrigger 弹窗，并保留 logSkill 战报） */
+export function syncAutoTriggerPassiveSkills(enabled = isAutoTriggerPassiveSkillsEnabled()) {
+	const flag = Boolean(enabled);
+	_status.fhAutoTriggerPassiveSkills = flag;
+	if (!flag || !_status.fhComfortActive || !isInFenghuoMode() || !lib?.skill) {
+		restoreAllAutoTriggerSkills();
+		return flag;
+	}
+	for (const [skillId, info] of Object.entries(lib.skill)) {
+		if (savedSkillAutoTrigger.has(skillId)) continue;
+		if (!isAutoTriggerableFenghuoSkill(skillId, info)) continue;
+		const origContent = info.content;
+		const src = Function.prototype.toString.call(origContent);
+		const needsLog = !HAS_SELF_LOG_RE.test(src) && !info.sub && Boolean(lib.translate?.[skillId]);
+		savedSkillAutoTrigger.set(skillId, {
+			hadSilent: Object.prototype.hasOwnProperty.call(info, "silent"),
+			silent: info.silent,
+			hadPopup: Object.prototype.hasOwnProperty.call(info, "popup"),
+			popup: info.popup,
+			content: origContent,
+		});
+		info.silent = true;
+		info.popup = false;
+		if (needsLog) {
+			const wrappedContent = async function fhAutoLogContent(event, trigger, player) {
+				try {
+					if (player && typeof player.logSkill === "function") {
+						const logTarget = trigger?.player && trigger.player !== player && trigger.source === player ? trigger.player : undefined;
+						player.logSkill(skillId, logTarget);
+					}
+				} catch {
+					// 忽略极端状态 logSkill 异常
+				}
+				return await origContent.call(this, event, trigger, player);
+			};
+			wrappedContent._fhAutoWrapped = true;
+			info.content = wrappedContent;
+		}
+	}
+	return flag;
 }
 
 function shouldSuppressCountdown() {
@@ -841,6 +926,7 @@ export function applyFenghuoBattleComfortPatches() {
 	}
 
 	installMethodWrappers();
+	syncAutoTriggerPassiveSkills(isAutoTriggerPassiveSkillsEnabled());
 
 	if (document?.body) {
 		document.body.classList.add("fh-in-battle");
@@ -859,6 +945,7 @@ export function applyFenghuoBattleComfortPatches() {
 export function restoreFenghuoBattleComfortPatches() {
 	_status.fhComfortActive = false;
 	clearHorizontalWheelSupport();
+	restoreAllAutoTriggerSkills();
 	restoreAllSkillNopop();
 	restoreAllConfigs();
 	uninstallMethodWrappers();

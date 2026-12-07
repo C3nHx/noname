@@ -2,24 +2,25 @@
 import { calcPrice } from "../constants.js";
 import { ALL_DEPUTIES, DEPUTY_MAP } from "../data/deputy.js";
 import { ITEM_MAP } from "../data/items.js";
-import { getCardDisplayName, getCharInfo, getEligibleGeneralPool, isEquipCard, isRareCard, makeDeckCard, pickOne, pickWeightedItem, rollCardTuple, sampleUnique } from "./helpers.js";
+import { collectFloorDisplayedItemIds, getCardDisplayName, getCharInfo, getEligibleGeneralPool, isEquipCard, isRareCard, makeDeckCard, pickOne, pickWeightedItem, rollCardTuple, rollUniqueCardTuple, sampleUnique } from "./helpers.js";
 import { addCardToDeck, addDeputy, addGeneral, addLog, changeSilver, grantItem, pushPrompt, removeCardFromDeck } from "./runState.js";
 import { recordStat } from "./achievements.js";
 import { addPickToken, consumePickToken } from "./spiritGrowth.js";
 import { loadMeta, saveRun } from "./storage.js";
 
-/** 初始化卡牌商人货架：上 3 高级 + 下 5 普通（严格还原官方公告） */
+/** 初始化卡牌商人货架：上 3 高级 + 下 5 普通（严格还原官方公告，且货架内卡牌名去重） */
 export function ensureCardShopData(run, cell) {
 	if (!cell.data?.initialized) {
-		const high = Array.from({ length: 3 }, () => {
-			const card = makeDeckCard(rollCardTuple("rare"));
-			return { card, basePrice: 75, tier: "high", sold: false };
-		});
-		const low = Array.from({ length: 5 }, () => {
-			const card = makeDeckCard(rollCardTuple("common"));
-			return { card, basePrice: 38, tier: "low", sold: false };
-		});
-		cell.data = { initialized: true, high, low, refilled: 0, robbed: false };
+		const usedNames = new Set();
+		const makeSlot = (poolKind, basePrice, tier) => {
+			const tuple = rollUniqueCardTuple(poolKind, usedNames);
+			const card = makeDeckCard(tuple);
+			if (card?.name) usedNames.add(card.name);
+			return { card, basePrice, tier, sold: false };
+		};
+		const high = Array.from({ length: 3 }, () => makeSlot("rare", 75, "high"));
+		const low = Array.from({ length: 5 }, () => makeSlot("common", 38, "low"));
+		cell.data = { initialized: true, high, low, refilled: 0, robbed: false, seenCardNames: [...usedNames] };
 		// 被动【祝融令】：每次遭遇卡牌商人后，牌堆加入一张【南蛮入侵】
 		if (run.passives.includes("zhurong_ling")) {
 			addCardToDeck(run, ["spade", 13, "nanman"], { source: "【祝融令】" });
@@ -31,60 +32,98 @@ export function ensureCardShopData(run, cell) {
 
 export function buyShopCard(run, cell, slot) {
 	if (slot.sold) return { ok: false, msg: "已售罄" };
-	const price = calcPrice(slot.basePrice, run, { isShopItem: true, isEquipCard: isEquipCard(slot.card.name) });
+	const boughtCard = slot.card;
+	const boughtLabel = getCardDisplayName(boughtCard);
+	const price = calcPrice(slot.basePrice, run, { isShopItem: true, isEquipCard: isEquipCard(boughtCard.name) });
 	if (run.silver < price) return { ok: false, msg: "碎银不足" };
-	if (price > 0) changeSilver(run, -price, `购买【${getCardDisplayName(slot.card)}】`);
-	else addLog(run, `【胡车儿的面罩】免费获得装备【${getCardDisplayName(slot.card)}】`);
-	addCardToDeck(run, slot.card, { source: "卡牌商人", silent: true });
+	if (price > 0) changeSilver(run, -price, `购买【${boughtLabel}】`);
+	else addLog(run, `【胡车儿的面罩】免费获得装备【${boughtLabel}】`);
+	addCardToDeck(run, boughtCard, { source: "卡牌商人", silent: true });
 
-	// 【糜竺的账本】：购买后可刷新栏位（每个商人至多 5 次）
+	// 【糜竺的账本】：购买后可刷新栏位（每个商人至多 5 次，排除货架在售与刚买走牌名）
 	if (run.passives.includes("mizhu_zhangben") && cell.data.refilled < 5) {
-		slot.card = makeDeckCard(rollCardTuple(slot.tier === "high" ? "rare" : "common"));
+		const excludeNames = new Set(cell.data.seenCardNames || []);
+		for (const s of [...(cell.data.high || []), ...(cell.data.low || [])]) {
+			if (s && !s.sold && s.card?.name) excludeNames.add(s.card.name);
+		}
+		if (boughtCard?.name) excludeNames.add(boughtCard.name);
+		const poolKind = slot.tier === "high" ? "rare" : "common";
+		let nextTuple = rollUniqueCardTuple(poolKind, excludeNames);
+		// 若历史牌名已接近穷尽，至少保证不与当前在售栏位和刚买走的牌重名
+		const activeNames = new Set([boughtCard?.name].filter(Boolean));
+		for (const s of [...(cell.data.high || []), ...(cell.data.low || [])]) {
+			if (s && s !== slot && !s.sold && s.card?.name) activeNames.add(s.card.name);
+		}
+		if (activeNames.has(nextTuple?.[2])) {
+			nextTuple = rollUniqueCardTuple(poolKind, activeNames);
+		}
+		slot.card = makeDeckCard(nextTuple);
 		slot.sold = false;
 		cell.data.refilled++;
+		cell.data.seenCardNames = [...new Set([...(cell.data.seenCardNames || []), boughtCard?.name, slot.card?.name].filter(Boolean))];
 	} else {
 		slot.sold = true;
 	}
 	saveRun(run);
-	return { ok: true, msg: `购入【${getCardDisplayName(slot.card)}】！` };
+	return { ok: true, msg: `购入【${boughtLabel}】！` };
 }
 
-/** 初始化宝物商人货架：上 3 高级（主/被动）+ 下 5 普通（主/被动/消耗/副将） */
+/** 挑选一名尽量不重复的副将（优先排除已持有、历史已售与 excludeIds） */
+function pickDistinctDeputy(run, excludeIds = new Set(), softExcludeIds = new Set()) {
+	const owned = new Set((run.deputies || []).map(d => d.id));
+	let pool = ALL_DEPUTIES.filter(d => !excludeIds.has(d.id) && !softExcludeIds.has(d.id) && !owned.has(d.id));
+	if (!pool.length) pool = ALL_DEPUTIES.filter(d => !excludeIds.has(d.id) && !owned.has(d.id));
+	if (!pool.length) pool = ALL_DEPUTIES.filter(d => !excludeIds.has(d.id));
+	return pickOne(pool.length ? pool : ALL_DEPUTIES);
+}
+
+/** 按指定优先级链抽取一件严格不与 hardExclude 重复的商店道具 */
+function pickDistinctShopItem(run, tier, hardExclude, softExclude) {
+	const tryPick = opts =>
+		pickWeightedItem(run, {
+			...opts,
+			excludeIds: hardExclude,
+			softExcludeIds: softExclude,
+		});
+	if (tier === "high") {
+		const primary = Math.random() < 0.25 ? "主动" : "被动";
+		const alt = primary === "主动" ? "被动" : "主动";
+		return tryPick({ type: primary, minQuality: "稀有", highTier: true }) || tryPick({ type: alt, minQuality: "稀有", highTier: true }) || tryPick({ type: primary, highTier: true }) || tryPick({ type: alt, highTier: true }) || tryPick({ type: "消耗", minQuality: "稀有", highTier: true }) || tryPick({ type: "消耗" });
+	}
+	const r = Math.random();
+	const order = r < 0.48 ? ["消耗", "被动", "主动"] : r < 0.84 ? ["被动", "消耗", "主动"] : ["主动", "被动", "消耗"];
+	for (const t of order) {
+		const found = tryPick({ type: t });
+		if (found) return found;
+	}
+	return tryPick({});
+}
+
+/** 初始化宝物商人货架：上 3 高级（主/被动）+ 下 5 普通（主/被动/消耗/副将），全货架严格去重 */
 export function ensureItemShopData(run, cell) {
 	if (!cell.data?.initialized) {
 		const usedIds = new Set();
+		const softIds = collectFloorDisplayedItemIds(run, cell);
+		const seenDeputyIds = [];
 		const rollSlot = (tier, idx) => {
-			if (tier === "high") {
-				const type = Math.random() < 0.25 ? "主动" : "被动";
-				for (let k = 0; k < 25; k++) {
-					const it = pickWeightedItem(run, { type, minQuality: "稀有", highTier: true });
-					if (it && !usedIds.has(it.id)) {
-						usedIds.add(it.id);
-						return { kind: "item", itemId: it.id, basePrice: it.price, tier, sold: false };
-					}
-				}
-			}
 			// 下方第 5 格固定售卖一名副将
 			if (tier === "low" && idx === 4) {
-				const dep = pickOne(ALL_DEPUTIES);
+				const dep = pickDistinctDeputy(run);
+				if (dep?.id) seenDeputyIds.push(dep.id);
 				return { kind: "deputy", deputyId: dep.id, basePrice: dep.price, tier, sold: false };
 			}
-			const r = Math.random();
-			const type = r < 0.48 ? "消耗" : r < 0.84 ? "被动" : "主动";
-			for (let k = 0; k < 25; k++) {
-				const it = pickWeightedItem(run, { type });
-				if (it && !usedIds.has(it.id)) {
-					usedIds.add(it.id);
-					return { kind: "item", itemId: it.id, basePrice: it.price, tier, sold: false };
-				}
+			const it = pickDistinctShopItem(run, tier, usedIds, softIds);
+			if (it) {
+				usedIds.add(it.id);
+				return { kind: "item", itemId: it.id, basePrice: it.price, tier, sold: false };
 			}
-			const fb = pickWeightedItem(run, { type: "消耗" });
-			return { kind: "item", itemId: fb.id, basePrice: fb.price, tier, sold: false };
+			// 极端情况：所有道具均已被占满时标记售罄，绝不刷重复占位
+			return { kind: "item", itemId: null, basePrice: 0, tier, sold: true };
 		};
 
 		const high = [0, 1, 2].map(i => rollSlot("high", i));
 		const low = [0, 1, 2, 3, 4].map(i => rollSlot("low", i));
-		cell.data = { initialized: true, high, low, refilled: 0, robbed: false };
+		cell.data = { initialized: true, high, low, refilled: 0, robbed: false, seenItemIds: [...usedIds], seenDeputyIds };
 
 		// 被动【木牛流马】：每次遭遇宝物商人后，可将身上一件被动道具变成随机另一件
 		if (run.passives.includes("muniuliuma_item") && run.passives.length >= 2) {
@@ -105,6 +144,8 @@ export function buyShopItem(run, cell, slot) {
 	if (run.silver < price) return { ok: false, msg: "碎银不足" };
 
 	let boughtName = "";
+	const boughtItemId = slot.kind === "deputy" ? null : slot.itemId;
+	const boughtDeputyId = slot.kind === "deputy" ? slot.deputyId : null;
 	if (slot.kind === "deputy") {
 		const dep = DEPUTY_MAP[slot.deputyId];
 		changeSilver(run, -price, `雇佣副将【${dep.name}】`);
@@ -119,14 +160,34 @@ export function buyShopItem(run, cell, slot) {
 
 	if (run.passives.includes("mizhu_zhangben") && cell.data.refilled < 5) {
 		if (slot.kind === "deputy") {
-			const dep = pickOne(ALL_DEPUTIES);
-			slot.deputyId = dep.id;
-			slot.basePrice = dep.price;
+			const hardDep = new Set([boughtDeputyId].filter(Boolean));
+			const softDep = new Set(cell.data.seenDeputyIds || []);
+			const dep = pickDistinctDeputy(run, hardDep, softDep);
+			if (dep && dep.id !== boughtDeputyId) {
+				slot.deputyId = dep.id;
+				slot.basePrice = dep.price;
+				cell.data.seenDeputyIds = [...new Set([...(cell.data.seenDeputyIds || []), boughtDeputyId, dep.id].filter(Boolean))];
+			} else {
+				slot.sold = true;
+			}
 		} else {
-			const nextIt = pickWeightedItem(run, { type: slot.tier === "high" ? "被动" : undefined, minQuality: slot.tier === "high" ? "稀有" : undefined });
+			// 严格排除：货架所有在售槽位 + 刚买走的道具 + 本店曾刷过的全部道具（池空时仅放宽本店历史已售项，仍严防货架内/刚买走重复）
+			const onShelfAndBought = new Set([boughtItemId].filter(Boolean));
+			for (const s of [...(cell.data.high || []), ...(cell.data.low || [])]) {
+				if (s && s !== slot && !s.sold && s.kind !== "deputy" && s.itemId) {
+					onShelfAndBought.add(s.itemId);
+				}
+			}
+			const floorSoft = collectFloorDisplayedItemIds(run, cell);
+			const strictSeen = new Set([...onShelfAndBought, ...(cell.data.seenItemIds || [])]);
+			let nextIt = pickDistinctShopItem(run, slot.tier, strictSeen, floorSoft);
+			if (!nextIt) {
+				nextIt = pickDistinctShopItem(run, slot.tier, onShelfAndBought, floorSoft);
+			}
 			if (nextIt) {
 				slot.itemId = nextIt.id;
 				slot.basePrice = nextIt.price;
+				cell.data.seenItemIds = [...new Set([...(cell.data.seenItemIds || []), boughtItemId, nextIt.id].filter(Boolean))];
 			} else {
 				slot.sold = true;
 			}
@@ -315,23 +376,20 @@ export function buyShopPickToken(run, cell) {
 	return { ok: true, msg: `购得【点将令】×1！（当前共 ${left} 枚）` };
 }
 
-/** 初始化宝物台（普通 / 特殊高级宝物台，3 选 1，联动【小熊猫】） */
+/** 初始化宝物台（普通 / 特殊高级宝物台，3 选 1，联动【小熊猫】，严格去重且软排重同层建筑） */
 export function ensureTreasureData(run, cell) {
 	if (!cell.data?.initialized) {
 		const special = !!cell.data?.special;
 		const choices = [];
 		const seen = new Set();
-		for (let i = 0; i < 40 && choices.length < 3; i++) {
-			const type = Math.random() < 0.28 ? "主动" : "被动";
-			const it = pickWeightedItem(run, {
-				type,
-				minQuality: special ? "稀有" : undefined,
-				highTier: special,
-			});
-			if (it && !seen.has(it.id)) {
-				seen.add(it.id);
-				choices.push(it.id);
-			}
+		const softIds = collectFloorDisplayedItemIds(run, cell);
+		for (let i = 0; i < 3; i++) {
+			const primary = Math.random() < 0.28 ? "主动" : "被动";
+			const alt = primary === "主动" ? "被动" : "主动";
+			const it = pickWeightedItem(run, { type: primary, minQuality: special ? "稀有" : undefined, highTier: special, excludeIds: seen, softExcludeIds: softIds }) || pickWeightedItem(run, { type: alt, minQuality: special ? "稀有" : undefined, highTier: special, excludeIds: seen, softExcludeIds: softIds }) || (special ? pickWeightedItem(run, { type: primary, highTier: true, excludeIds: seen, softExcludeIds: softIds }) : null) || (special ? pickWeightedItem(run, { type: alt, highTier: true, excludeIds: seen, softExcludeIds: softIds }) : null);
+			if (!it) break;
+			seen.add(it.id);
+			choices.push(it.id);
 		}
 		cell.data = { initialized: true, special, choices, picked: false };
 		saveRun(run);

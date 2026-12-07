@@ -5,7 +5,7 @@ import { ITEM_MAP } from "../data/items.js";
 import { pickNextRealm } from "../data/realms.js";
 import { SPIRIT_MAP } from "../data/spirits.js";
 import { ALL_DEPUTIES, CAVALRY_DEPUTIES, DEPUTY_MAP } from "../data/deputy.js";
-import { getCardDisplayName, getCharInfo, getEligibleGeneralPool, getWeaponRange, isMountCard, isRareCard, isWeaponCard, isZhuluCard, makeDeckCard, pickMashuGeneral, pickOne, pickWeightedItem, randInt, rollCardChoices, rollCardTuple, rollProb, sampleUnique, uid } from "./helpers.js";
+import { collectFloorDisplayedItemIds, getCardDisplayName, getCharInfo, getEligibleGeneralPool, getWeaponRange, isMountCard, isRareCard, isWeaponCard, isZhuluCard, makeDeckCard, pickMashuGeneral, pickOne, pickWeightedItem, randInt, rollCardChoices, rollCardTuple, rollProb, sampleUnique, uid } from "./helpers.js";
 import { checkCardAndSetAchievements, recordItemCodex, recordRealmCodex, recordStat } from "./achievements.js";
 import { generateFloorMap, revealAllFog, revealTreasuresAndRecruit, spawnNodeOnEmpty } from "./mapGen.js";
 import { buildSpiritSnapshot } from "./spiritGrowth.js";
@@ -58,6 +58,7 @@ export function createNewRun({ difficulty = "easy", spiritId = "none", generalId
 		pendingReward: null,
 		logs: [],
 		stats: { battlesWon: 0, bossesDefeated: 0, roadblocks: 0, events: 0, forged: 0, silverSpent: 0 },
+		adaptiveRewardBonusPct: 0, // 本局已触发的最高「将灵威压」结算资源加成百分比
 	};
 
 	enterFloor(run, 1, true);
@@ -331,14 +332,12 @@ export function grantItem(run, itemId, { source = "", forceReplaceActive = false
 	return { ok: true };
 }
 
-/** 刷新【九尾狐】随机模拟的其他主动道具 */
+/** 刷新【九尾狐】随机模拟的其他主动道具（严格排除自身与上一次幻化目标，全主动池等权/加权轮换） */
 export function rollJiuweihu(run) {
-	const act = pickWeightedItem(run, { type: "主动" });
-	if (act && act.id !== "jiuweihu") {
-		run.jiuweihuActiveId = act.id;
-	} else {
-		run.jiuweihuActiveId = "tianlang";
-	}
+	const skip = new Set(["jiuweihu"]);
+	if (run.jiuweihuActiveId) skip.add(run.jiuweihuActiveId);
+	const act = pickWeightedItem(run, { type: "主动", excludeCurrentActive: false, excludeCollected: false, excludeIds: skip }) || pickWeightedItem(run, { type: "主动", excludeCurrentActive: false, excludeCollected: false, excludeIds: ["jiuweihu"] });
+	run.jiuweihuActiveId = act?.id || "tianlang";
 }
 
 /** 清除路障时的被动联动（【吕凯的司南】【吕蒙的白衣】） */
@@ -361,12 +360,15 @@ export function onRoadblockCleared(run, count = 1) {
 	}
 }
 
-/** 发放随机丹药 */
+/** 发放随机丹药（单次多枚时尽量互不重复） */
 export function grantRandomPill(run, count = 1, source = "") {
 	const got = [];
+	const used = new Set();
 	for (let i = 0; i < count; i++) {
-		const id = pickOne(PILL_ITEM_IDS);
+		const candPool = PILL_ITEM_IDS.filter(id => !used.has(id));
+		const id = pickOne(candPool.length ? candPool : PILL_ITEM_IDS);
 		if (id) {
+			used.add(id);
 			grantItem(run, id, { source, suppressGongsun: true });
 			got.push(ITEM_MAP[id]);
 		}
@@ -774,15 +776,17 @@ export function buildBattleReward(run, battle) {
 		}
 	}
 
-	// 额外三选一队列
+	// 额外三选一队列（主奖励与【发明套6】共享 rewardSeenIds，跨组严格绝不重复）
 	const maxCardPick = run.passives.includes("zhouyu_toukui") ? 2 : 1;
+	const rewardSeenIds = new Set();
+	const floorSoftIds = collectFloorDisplayedItemIds(run);
 	const reward = {
 		battleLabel: battle.label || "战斗胜利",
 		isBoss,
 		notes,
 		cardChoices: isBoss ? rollCardChoices("rare", 3) : rollCardChoices("all", 3),
 		cardPicksLeft: maxCardPick,
-		itemChoices: isBoss || isElite || battle.rewardItem ? pickRewardItems(run, isBoss) : [],
+		itemChoices: isBoss || isElite || battle.rewardItem ? pickRewardItems(run, isBoss, rewardSeenIds, floorSoftIds) : [],
 		itemPicked: false,
 		extraGroups: [],
 	};
@@ -799,9 +803,12 @@ export function buildBattleReward(run, battle) {
 	if (hasSetTierSafe(run, "faming", 4)) {
 		reward.extraGroups.push({ kind: "card", title: "【发明套4】装备三选一", cards: rollCardChoices("equip", 3), picksLeft: maxCardPick });
 	}
-	// 发明 6：战后道具三选一
+	// 发明 6：战后道具三选一（与主道具三选一共享排重集合）
 	if (hasSetTierSafe(run, "faming", 6)) {
-		reward.extraGroups.push({ kind: "item", title: "【发明套6】道具三选一", items: pickRewardItems(run, false), picked: false });
+		const famingItems = pickRewardItems(run, false, rewardSeenIds, floorSoftIds);
+		if (famingItems.length) {
+			reward.extraGroups.push({ kind: "item", title: "【发明套6】道具三选一", items: famingItems, picked: false });
+		}
 	}
 	// 逐鹿 3：战后逐鹿牌三选一
 	if (hasSetTierSafe(run, "zhulu", 3)) {
@@ -829,16 +836,15 @@ function hasSetTierSafe(run, setId, count) {
 	return c >= Math.max(1, count - red);
 }
 
-function pickRewardItems(run, highTier) {
+function pickRewardItems(run, highTier, sharedSeen = new Set(), softIds = null) {
 	const res = [];
-	const seen = new Set();
-	for (let i = 0; i < 40 && res.length < 3; i++) {
-		const type = Math.random() < 0.25 ? "主动" : "被动";
-		const it = pickWeightedItem(run, { type, highTier });
-		if (it && !seen.has(it.id)) {
-			seen.add(it.id);
-			res.push(it.id);
-		}
+	for (let i = 0; i < 3; i++) {
+		const primary = Math.random() < 0.25 ? "主动" : "被动";
+		const alt = primary === "主动" ? "被动" : "主动";
+		const it = pickWeightedItem(run, { type: primary, highTier, excludeIds: sharedSeen, softExcludeIds: softIds }) || pickWeightedItem(run, { type: alt, highTier, excludeIds: sharedSeen, softExcludeIds: softIds });
+		if (!it) break;
+		sharedSeen.add(it.id);
+		res.push(it.id);
 	}
 	return res;
 }

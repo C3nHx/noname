@@ -501,6 +501,7 @@ export const itemSkills = {
 	fh_act_lu: {
 		charlotte: true,
 		forced: true,
+		priority: 2, // 无限次免费 -1：在限伤(4)之后、有限次减伤(1)与代价转化(-2)之前
 		trigger: { player: "damageBegin4" },
 		filter(event, player) {
 			return player.countCards("h") < player.hp && event.num > 0;
@@ -572,6 +573,7 @@ export const itemSkills = {
 	fh_act_yihuoshe: {
 		charlotte: true,
 		forced: true,
+		priority: 5, // damageBegin1 先转火焰属性，便于后续火伤增伤吃满
 		trigger: { source: "damageBegin1" },
 		filter: e => e.nature !== "fire",
 		async content(_e, trigger) {
@@ -901,6 +903,7 @@ export const itemSkills = {
 		forced: true,
 		silent: true,
 		popup: false,
+		priority: -2, // 掉血转化最后判定，前面已免伤/减至0时绝不白掉体力
 		trigger: { player: "damageBegin4" },
 		filter: e => e.num > 0,
 		async content(_e, trigger, player) {
@@ -977,6 +980,7 @@ export const itemSkills = {
 		forced: true,
 		silent: true,
 		popup: false,
+		priority: -2, // 概率反伤减伤在免费限伤/减伤之后触发
 		trigger: { player: "damageBegin4" },
 		// 排除自伤与本技能自身造成的反伤，杜绝女性主将自伤或双玫瑰花无限递归
 		filter: (e, p) => e.source && e.source !== p && e.source.sex === "female" && e.num > 0 && e.getParent?.()?.name !== "fh_pas_meigui",
@@ -1037,6 +1041,7 @@ export const itemSkills = {
 	fh_pas_dadun: {
 		charlotte: true,
 		forced: true,
+		priority: 2, // 无限次免费 -1
 		trigger: { player: "damageBegin4" },
 		filter: (e, p) => e.num > 0 && hasJudgeCardOrEdict(p),
 		async content(_e, trigger) {
@@ -1234,6 +1239,7 @@ export const itemSkills = {
 	fh_pas_tengjia: {
 		charlotte: true,
 		forced: true,
+		priority: 2, // damageBegin3 先于乘伤(-5)加火伤，damageBegin4 作为无限次免费 -1 先于有限次减伤(1)
 		// 火伤增伤置入 damageBegin3（与本体 tengjia2 对齐），普通杀减伤保留在 damageBegin4
 		trigger: { player: ["damageBegin3", "damageBegin4"] },
 		filter(e, _p, name) {
@@ -1425,6 +1431,7 @@ export const itemSkills = {
 	fh_buf_jiuding_hi: {
 		charlotte: true,
 		forced: true,
+		priority: 2, // 无限次免费 -1
 		trigger: { player: "damageBegin4" },
 		filter: e => e.num > 0,
 		async content(_e, trigger) {
@@ -1434,6 +1441,7 @@ export const itemSkills = {
 	fh_buf_jiuding_lo: {
 		charlotte: true,
 		forced: true,
+		priority: 1, // 每回合限 1 次免费 -1：排在无限次减伤(2)之后以节省次数
 		usable: 1,
 		trigger: { player: "damageBegin4" },
 		filter: e => e.num > 0,
@@ -1497,6 +1505,7 @@ export const itemSkills = {
 	// ======================== 本体技能未加载时的兜底技能 ========================
 	fh_fb_lingren: {
 		charlotte: true,
+		forced: true,
 		usable: 1,
 		trigger: { player: "useCardToPlayered" },
 		filter: e => e.isFirstTarget && (e.card?.name === "sha" || get.tag(e.card, "damage")),
@@ -1538,6 +1547,7 @@ export const itemSkills = {
 	},
 	fh_fb_zhennan: {
 		charlotte: true,
+		forced: true,
 		trigger: { global: "useCard" },
 		filter: e => get.type(e.card) === "trick" && e.targets?.length >= 2,
 		async content(_e, _t, player) {
@@ -1555,6 +1565,7 @@ export const itemSkills = {
 	},
 	fh_fb_zhuilie: {
 		charlotte: true,
+		forced: true,
 		mod: { targetInRange: card => (card?.name === "sha" ? true : undefined) },
 		trigger: { player: "useCard" },
 		filter: e => e.card?.name === "sha",
@@ -1581,6 +1592,7 @@ export const itemSkills = {
 	},
 	fh_fb_mozhi: {
 		charlotte: true,
+		forced: true,
 		trigger: { player: "phaseJieshuBegin" },
 		async content(_e, _t, player) {
 			await player.draw(2);
@@ -1597,6 +1609,7 @@ export const itemSkills = {
 	},
 	fh_fb_lianpo: {
 		charlotte: true,
+		forced: true,
 		trigger: { global: "dieAfter" },
 		filter: (e, p) => e.source === p,
 		async content(_e, _t, player) {
@@ -1605,6 +1618,7 @@ export const itemSkills = {
 	},
 	fh_fb_zaiqi: {
 		charlotte: true,
+		forced: true,
 		trigger: { player: "phaseJieshuBegin" },
 		filter: (_e, p) => p.isDamaged(),
 		async content(_e, _t, player) {
@@ -1637,6 +1651,7 @@ export const itemSkills = {
 	},
 	fh_fb_jizhi: {
 		charlotte: true,
+		forced: true,
 		trigger: { player: "useCard" },
 		filter: e => get.type(e.card) === "trick",
 		async content(_e, _t, player) {

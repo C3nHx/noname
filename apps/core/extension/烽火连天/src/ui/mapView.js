@@ -3,7 +3,7 @@ import { DIFFICULTIES, getPriceFactor, NODE_TYPES } from "../constants.js";
 import { ITEM_MAP } from "../data/items.js";
 import { REALM_MAP } from "../data/realms.js";
 import { SPIRIT_MAP } from "../data/spirits.js";
-import { getCharInfo, getSetStatus, pickWeightedItem, resolveCharacterId } from "../core/helpers.js";
+import { collectFloorDisplayedItemIds, getCharInfo, getSetStatus, pickWeightedItem, resolveCharacterId } from "../core/helpers.js";
 import { findPathTo, getFloorBannerStats, revealAround } from "../core/mapGen.js";
 import { addLog, changeSilver, consumeOne, enterFloor, grantItem, onRoadblockCleared } from "../core/runState.js";
 import { recordStat } from "../core/achievements.js";
@@ -226,7 +226,9 @@ export function renderMapView(root, run, { onLaunchBattle, onExitToLobby }) {
 			changeSilver(run, s, "开启宝箱");
 			let msg = `开启宝箱：碎银 +${s}`;
 			if (cell.data?.hasItem) {
-				const it = pickWeightedItem(run, { type: Math.random() < 0.65 ? "消耗" : "被动" });
+				const primary = Math.random() < 0.65 ? "消耗" : "被动";
+				const softIds = collectFloorDisplayedItemIds(run, cell);
+				const it = pickWeightedItem(run, { type: primary, softExcludeIds: softIds }) || pickWeightedItem(run, { type: primary === "消耗" ? "被动" : "消耗", softExcludeIds: softIds });
 				if (it) {
 					grantItem(run, it.id, { source: "宝箱" });
 					msg += `，获【${it.name}】`;

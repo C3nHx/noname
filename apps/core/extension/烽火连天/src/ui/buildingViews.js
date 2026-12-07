@@ -5,7 +5,7 @@ import { EVENTS } from "../data/events.js";
 import { ITEM_MAP } from "../data/items.js";
 import { REALM_MAP } from "../data/realms.js";
 import { SPIRIT_MAP } from "../data/spirits.js";
-import { getCardDisplayName, getCharInfo, getEligibleGeneralPool, isEquipCard, isMountCard, isTrickCard, makeDeckCard, pickOne, pickWeightedItem, randInt, rollCardChoices, rollCardTuple, sampleUnique } from "../core/helpers.js";
+import { collectFloorDisplayedItemIds, getCardDisplayName, getCharInfo, getEligibleGeneralPool, isEquipCard, isMountCard, isTrickCard, makeDeckCard, pickOne, pickWeightedItem, randInt, rollCardChoices, rollCardTuple, sampleUnique } from "../core/helpers.js";
 import { addCardToDeck, addDeputy, addGeneral, addLog, addMaxLife, changeAlignment, changeSilver, consumeOne, grantItem, grantRandomPill, healLife, loseLife, pushPrompt, removeCardFromDeck, removeGeneral, rollJiuweihu } from "../core/runState.js";
 import { blacksmithDeleteCard, buyShopCard, buyShopItem, buyShopPickToken, ensureBlacksmithData, ensureCardShopData, ensureItemShopData, ensureRecruitData, ensureTreasureData, forgeCards, persuadeGeneral, pickTreasureItem, recruitByPickToken, recruitBySilver } from "../core/shop.js";
 import { revealAllFog } from "../core/mapGen.js";
@@ -246,7 +246,12 @@ export function processPendingPrompts(run, onDone) {
 						style: { marginTop: "6px" },
 						text: "重铸此宝物",
 						onClick: () => {
-							const candidate = pickWeightedItem(run, { type: "被动" });
+							const candidate = pickWeightedItem(run, {
+								type: "被动",
+								excludeIds: [pid],
+								excludeCollected: true,
+								softExcludeIds: collectFloorDisplayedItemIds(run),
+							});
 							if (!candidate) {
 								showToast("没有可替换的未持有被动宝物");
 								return;
@@ -307,7 +312,10 @@ export function processPendingPrompts(run, onDone) {
 							removeCardFromDeck(run, c.uid);
 							addLog(run, `${p.title} 删除了【${getCardDisplayName(c)}】`);
 							if (p.type === "mata_feiyan" || p.type === "liuqi_tizi") {
-								const rewardIt = pickWeightedItem(run, { type: Math.random() < 0.25 ? "主动" : "被动" });
+								const primary = Math.random() < 0.25 ? "主动" : "被动";
+								const alt = primary === "主动" ? "被动" : "主动";
+								const softIds = collectFloorDisplayedItemIds(run);
+								const rewardIt = pickWeightedItem(run, { type: primary, softExcludeIds: softIds }) || pickWeightedItem(run, { type: alt, softExcludeIds: softIds });
 								if (rewardIt) {
 									grantItem(run, rewardIt.id, { source: p.title });
 									showToast(`获得【${rewardIt.name}】！`);
@@ -1024,7 +1032,8 @@ export function openEventModal(run, cell, { onRefresh, onStartBattle, onProcessP
 						pushPrompt(run, { type: "general_choice", title: ev.title, desc: "选择一名武将加入队伍。", generals: gs });
 					}
 					if (ef.randomItem) {
-						const it = pickWeightedItem(run, ef.randomItem);
+						const softIds = collectFloorDisplayedItemIds(run, cell);
+						const it = pickWeightedItem(run, { ...ef.randomItem, softExcludeIds: softIds });
 						if (it) grantItem(run, it.id, { source: ev.title });
 						else changeSilver(run, 80, `${ev.title} 宝物折算`);
 					}
@@ -1061,7 +1070,10 @@ export function openEventModal(run, cell, { onRefresh, onStartBattle, onProcessP
 					if (ef.gambleItem) {
 						changeSilver(run, -ef.gambleItem.bet, "博戏押注");
 						if (Math.random() < ef.gambleItem.chance) {
-							const it = pickWeightedItem(run, { type: Math.random() < 0.25 ? "主动" : "被动" });
+							const primary = Math.random() < 0.25 ? "主动" : "被动";
+							const alt = primary === "主动" ? "被动" : "主动";
+							const softIds = collectFloorDisplayedItemIds(run, cell);
+							const it = pickWeightedItem(run, { type: primary, softExcludeIds: softIds }) || pickWeightedItem(run, { type: alt, softExcludeIds: softIds });
 							if (it) {
 								grantItem(run, it.id, { source: "博戏获胜" });
 								showToast(`中奖！获得【${it.name}】！`);
@@ -1104,14 +1116,16 @@ export function openBattlePrepModal(run, battle, { onConfirmBattle, onSkipBattle
 
 	const sp = SPIRIT_MAP[run.spiritId] || SPIRIT_MAP.none;
 	const mainInfo = getCharInfo(run.selectedGeneral);
+	const adaptiveInfo = preview.find(e => e.adaptiveInfo?.active)?.adaptiveInfo || battle._adaptiveMeta || null;
 	const renderEnemyCard = (e, { showSkillNotes = false } = {}) =>
-		el("div", { class: "fh-side-card fh-prep-card", style: { borderColor: e.isBoss ? "#f87171" : undefined } }, [
+		el("div", { class: "fh-side-card fh-prep-card", style: { borderColor: e.isBoss ? "#f87171" : e.isVariant ? "#c084fc" : undefined } }, [
 			el("div", { class: "fh-row", style: { gap: "10px", alignItems: "center" } }, [
-				renderAvatar(e.charId, e.name, false, { borderColor: e.isBoss ? "#f87171" : undefined }),
+				renderAvatar(e.charId, e.name, false, { borderColor: e.isBoss ? "#f87171" : e.isVariant ? "#c084fc" : undefined }),
 				el("div", { style: { flex: "1", minWidth: "0" } }, [
-					el("div", { class: "fh-row-between", style: { gap: "6px", flexWrap: "wrap" } }, [el("strong", { style: { color: e.isBoss ? "#fca5a5" : "#f3ead8", fontSize: "13.5px" } }, [e.isBoss ? iconText("boss", e.name, { size: 13, color: "#f87171" }) : e.name]), el("div", { class: "fh-row", style: { gap: "4px", flexShrink: "0" } }, [el("span", { class: "fh-tag xs", text: `${e.hp} 血`, style: { color: "#f87171" } }), e.startArmor > 0 ? el("span", { class: "fh-tag xs", text: `+${e.startArmor} 甲`, style: { color: "#93c5fd", borderColor: "rgba(96,165,250,0.45)" } }) : null])]),
+					el("div", { class: "fh-row-between", style: { gap: "6px", flexWrap: "wrap" } }, [el("div", { class: "fh-row", style: { gap: "5px", alignItems: "center", minWidth: "0", flexWrap: "wrap" } }, [el("strong", { style: { color: e.isBoss ? "#fca5a5" : "#f3ead8", fontSize: "13.5px" } }, [e.isBoss ? iconText("boss", e.name, { size: 13, color: "#f87171" }) : e.name]), e.isVariant ? el("span", { class: "fh-tag xs", text: "境域魔改", title: e.variantNote || "此角色在本境拥有专属魔改技能", style: { color: "#e9d5ff", borderColor: "rgba(192,132,252,0.55)", background: "rgba(126,34,206,0.22)" } }) : null]), el("div", { class: "fh-row", style: { gap: "4px", flexShrink: "0", flexWrap: "wrap" } }, [el("span", { class: "fh-tag xs", text: `${e.hp} 血`, style: { color: "#f87171" } }), e.startArmor > 0 ? el("span", { class: "fh-tag xs", text: `+${e.startArmor} 甲`, style: { color: "#93c5fd", borderColor: "rgba(96,165,250,0.45)" } }) : null, el("span", { class: "fh-tag xs", text: `${e.startHand ?? 4} 牌`, title: `开局起手 ${e.startHand ?? 4} 张牌`, style: { color: (e.startHand ?? 4) > 4 ? "#fde68a" : "#cbd5e1", borderColor: (e.startHand ?? 4) > 4 ? "rgba(251,191,36,0.45)" : undefined } }), e.turnDraw > 0 ? el("span", { class: "fh-tag xs", text: `回+${e.turnDraw}牌`, title: `摸牌阶段额外摸 ${e.turnDraw} 张牌`, style: { color: "#6ee7b7", borderColor: "rgba(52,211,153,0.45)" } }) : null, e.extraSlash > 0 ? el("span", { class: "fh-tag xs", text: `杀+${e.extraSlash}`, title: `出牌阶段额外使用 ${e.extraSlash} 张【杀】`, style: { color: "#fdba74", borderColor: "rgba(251,146,60,0.45)" } }) : null])]),
 					e.startEquips?.length ? el("div", { style: { marginTop: "3px", fontSize: "11.5px", color: "#fcd34d" }, text: `装备：${e.startEquips.map(n => `【${n}】`).join("")}` }) : null,
 					e.shopStockCount != null ? el("div", { style: { marginTop: "2px", fontSize: "11px", color: "#67e8f9" }, text: `货架余牌：${e.shopStockCount} 张（买空可削弱【货架】）` }) : null,
+					e.variantNote ? el("div", { style: { marginTop: "2px", fontSize: "11px", color: "#d8b4fe" }, text: `⚠ ${e.variantNote}` }) : null,
 					e.skillDetails?.length
 						? el(
 								"div",
@@ -1121,20 +1135,20 @@ export function openBattlePrepModal(run, battle, { onConfirmBattle, onSkipBattle
 										class: "fh-tag xs",
 										text: sd.name,
 										title: sd.desc ? `【${sd.name}】${sd.desc}` : sd.name,
-										style: { color: "#fde68a", borderColor: "rgba(235,190,108,0.42)", cursor: sd.desc ? "help" : "default" },
+										style: { color: sd.isCustom ? "#fde68a" : "#e2e8f0", borderColor: sd.isCustom ? "rgba(235,190,108,0.45)" : "rgba(148,163,184,0.35)", cursor: sd.desc ? "help" : "default" },
 									})
 								)
 							)
 						: el("div", { class: "fh-muted", style: { marginTop: "3px" }, text: "无额外词缀" }),
 				]),
 			]),
-			showSkillNotes && e.skillDetails?.some(sd => sd.desc)
+			showSkillNotes && e.skillDetails?.some(sd => sd.desc && sd.isCustom)
 				? el(
 						"div",
 						{ style: { marginTop: "7px", paddingTop: "6px", borderTop: "1px dashed rgba(212,170,96,0.28)", display: "flex", flexDirection: "column", gap: "3px" } },
 						e.skillDetails
-							.filter(sd => sd.desc)
-							.slice(0, 4)
+							.filter(sd => sd.desc && sd.isCustom)
+							.slice(0, 6)
 							.map(sd => el("div", { style: { fontSize: "11.5px", lineHeight: "1.45", color: "#d8cbb2" }, text: `•【${sd.name}】${sd.desc}` }))
 					)
 				: null,
@@ -1144,13 +1158,27 @@ export function openBattlePrepModal(run, battle, { onConfirmBattle, onSkipBattle
 	const bossItem = !isSharedEggTeam ? preview.find(e => e.isBoss && e.skillDetails?.some(sd => sd.desc)) : null;
 	const otherItems = bossItem ? preview.filter(e => e !== bossItem) : preview;
 	const sharedSkillNotes = isSharedEggTeam ? (preview[0]?.skillDetails || []).filter(sd => sd.desc) : [];
+	const adaptiveBanner = adaptiveInfo?.active
+		? el("div", {
+				class: "fh-side-card",
+				style: {
+					padding: "6px 10px",
+					fontSize: "11.5px",
+					color: "#fde68a",
+					borderColor: "rgba(251,191,36,0.45)",
+					background: "rgba(251,191,36,0.08)",
+				},
+				text: `⚖ 将灵威压已触发（战力分 ${adaptiveInfo.score}）：敌方动态补强 +${adaptiveInfo.hpBonusPct}% 血${adaptiveInfo.extraArmor > 0 ? ` / +${adaptiveInfo.extraArmor} 甲` : ""}${adaptiveInfo.extraStartDraw > 0 ? ` / +${adaptiveInfo.extraStartDraw} 起手牌` : ""}${adaptiveInfo.extraTurnDraw > 0 ? ` / 头目每回+${adaptiveInfo.extraTurnDraw}牌` : ""} · 结算灵韵与材料 +${adaptiveInfo.rewardBonusPct}%（可在大厅或扩展设置关闭）`,
+			})
+		: null;
 	const enemySection = el("div", { class: "fh-prep-stack" }, [
+		adaptiveBanner,
 		bossItem ? renderEnemyCard(bossItem, { showSkillNotes: true }) : null,
 		otherItems.length
 			? el(
 					"div",
 					{ class: "fh-prep-grid" },
-					otherItems.map(e => renderEnemyCard(e, { showSkillNotes: false }))
+					otherItems.map(e => renderEnemyCard(e, { showSkillNotes: Boolean(e.isVariant && e.skillDetails?.some(sd => sd.isCustom && sd.desc)) }))
 				)
 			: null,
 		sharedSkillNotes.length

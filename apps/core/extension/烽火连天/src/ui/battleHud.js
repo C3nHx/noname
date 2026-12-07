@@ -6,7 +6,7 @@ import { SPIRIT_ATTR_DEFS, SPIRIT_MAP } from "../data/spirits.js";
 import { AFFIX_TIER_META, EQUIP_QUALITY_META, formatEquipAffix } from "../data/spiritEquips.js";
 import { getSetStatus } from "../core/helpers.js";
 import { getPrivatePileState } from "../battle/privatePile.js";
-import { attachHorizontalWheelSupport, cycleHandDensityMode, getHandDensityMeta, getPassiveSkillCompactStats, getSkillSourceLabel, isCompactPassiveSkillsEnabled, isCompactablePassiveSkill, isDisableCountdownEnabled, purgeCountdownUi, skillHasInteractiveEnable, sortPlayerHandcards, syncCompactPassiveSkills, updateSkillControlCrowding } from "../battle/comfort.js";
+import { attachHorizontalWheelSupport, cycleHandDensityMode, getHandDensityMeta, getPassiveSkillCompactStats, getSkillSourceLabel, isAutoTriggerPassiveSkillsEnabled, isCompactPassiveSkillsEnabled, isCompactablePassiveSkill, isDisableCountdownEnabled, purgeCountdownUi, skillHasInteractiveEnable, sortPlayerHandcards, syncAutoTriggerPassiveSkills, syncCompactPassiveSkills, updateSkillControlCrowding } from "../battle/comfort.js";
 import { el, ensureStyleLoaded, getOverlayHost, openModal, renderDeckCard, renderItemCard, showToast } from "./components.js";
 
 const CHORD_TEXT = { basic: "基本牌（本）", trick: "锦囊牌（囊）", equip: "装备牌（备）" };
@@ -742,6 +742,17 @@ function openBattleGearModal(run) {
 			showToast(next ? "已收纳纯被动烽火技（仍正常触发）" : "已展开全部技能至技能栏（支持滚动）", 1800);
 		},
 	});
+	const autoTriggerBtn = el("button", {
+		class: "fh-btn sm",
+		dataset: { fhToggleAutoTrigger: "1" },
+		title: "开启后同阶段多个无额外选择的烽火锁定技按最优优先级自动结算（限伤→无限-1→有限-1→代价转化），关闭可手动点选触发顺序",
+		onClick: () => {
+			const next = !isAutoTriggerPassiveSkillsEnabled();
+			syncAutoTriggerPassiveSkills(next);
+			refreshToggleLabel();
+			showToast(next ? "已开启无选择技能自动发动（按最优优先级结算）" : "已关闭自动发动（同阶段多技将弹窗手动排序）", 2000);
+		},
+	});
 	const searchInput = el("input", {
 		class: "fh-inspect-search",
 		type: "search",
@@ -762,6 +773,9 @@ function openBattleGearModal(run) {
 		const stats = getPassiveSkillCompactStats(game.me);
 		toggleBtn.textContent = stats.enabled ? `被动收纳：开（已收 ${stats.compacted} 项）` : `被动收纳：关（全展开 ${stats.total} 项）`;
 		toggleBtn.className = `fh-btn sm${stats.enabled ? " primary" : ""}`;
+		const autoOn = isAutoTriggerPassiveSkillsEnabled();
+		autoTriggerBtn.textContent = autoOn ? "自动发动：开" : "自动发动：关";
+		autoTriggerBtn.className = `fh-btn sm${autoOn ? " primary" : ""}`;
 		tabSkills.textContent = `我方技能 (${stats.total})`;
 	}
 
@@ -870,7 +884,7 @@ function openBattleGearModal(run) {
 		const others = [...(game.players || []), ...(game.dead || [])].filter(p => p && p !== game.me);
 		let shown = 0;
 		for (const p of others) {
-			const name = stripHtmlToText(lib.translate?.[p.name1] || lib.translate?.[p.name] || p.name || "武将");
+			const name = stripHtmlToText(p._fhDisplayName || lib.translate?.[p.name1] || lib.translate?.[p.name] || p.name || "武将");
 			const isAlly = p.side === true;
 			const isDead = !p.isAlive?.();
 			const roleTag = isAlly ? "友方副将" : p._fhIsBoss ? "首领" : "敌将";
@@ -911,7 +925,7 @@ function openBattleGearModal(run) {
 	refreshToggleLabel();
 	renderTab();
 
-	const toolbar = el("div", { class: "fh-inspect-toolbar" }, [searchInput, toggleBtn]);
+	const toolbar = el("div", { class: "fh-inspect-toolbar" }, [searchInput, toggleBtn, autoTriggerBtn]);
 	const subtitle = isDisableCountdownEnabled() ? "烽火连天已禁用出牌倒计时，可随时安心查阅全部技能、宝物与敌方情报。" : "可查阅全部技能、宝物与敌方情报，并实时切换被动技能收纳状态。";
 	openModal({
 		title: "本场技能与宝物速查",

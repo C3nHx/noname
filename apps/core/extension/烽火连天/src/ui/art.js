@@ -79,6 +79,14 @@ export const NPC_FALLBACK_CHAR = {
 	fh_npc_drum: "image/zhanfa/zf_wendingshiqi.png",
 	fh_npc_maid: "image/character/fuhuanghou.jpg",
 	fh_npc_guard: "image/character/shibing1.jpg",
+	fh_npc_bride: "image/character/xiaoqiao.jpg",
+	fh_npc_nvbing: "image/character/huangyueying.jpg",
+	fh_npc_tengjia: "image/character/wutugu.jpg",
+	fh_npc_assassin: "image/character/sunluban.jpg",
+	fh_npc_qinglong: "image/zhanfa/zf_shenlongbaiwei.png",
+	fh_npc_zhuque: "image/card/zhuque.png",
+	fh_npc_dog: "image/card/yinglang.png",
+	fh_npc_nianshou: "image/card/wuqinxi_hu.png",
 };
 
 /** 12 位 AI 副将立绘映射（复用本体武将立绘） */

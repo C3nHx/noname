@@ -6,7 +6,7 @@ import { REALM_MAP } from "../data/realms.js";
 import { GRADE_ORDER, SPIRIT_GRADE_META, SPIRIT_QUALITY_MAP, SPIRIT_QUALITY_TIERS, SPIRITS } from "../data/spirits.js";
 import { getCharInfo, getEligibleGeneralPool, getSetStatus, sampleUnique } from "../core/helpers.js";
 import { createNewRun } from "../core/runState.js";
-import { consumePickToken, ensureGrowth, getPickTokenCount, getSpentAttrPoints, getSpiritSkillProb, getSpiritStageBadge, getSpiritState, isSandboxGrowth, RESOURCE_META } from "../core/spiritGrowth.js";
+import { buildSpiritSnapshot, calcAdaptiveEnemyBonus, consumePickToken, ensureGrowth, getPickTokenCount, getSpentAttrPoints, getSpiritSkillProb, getSpiritStageBadge, getSpiritState, isAdaptiveGrowthScaleEnabled, isSandboxGrowth, RESOURCE_META } from "../core/spiritGrowth.js";
 import { clearRun, getExtConfig, loadMeta, loadRun, saveMeta } from "../core/storage.js";
 import { resolveFirstArtUrl, SCENE_ART } from "./art.js";
 import { el, leaveFenghuoViewportMode, openGeneralPickerModal, renderAvatar, renderGeneralChip, showToast } from "./components.js";
@@ -225,6 +225,27 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 									draw();
 								},
 							}),
+							(() => {
+								const adaptiveOn = isAdaptiveGrowthScaleEnabled(meta);
+								const extAdaptive = getExtConfig("adaptive_growth_scale", true);
+								const previewSnap = buildSpiritSnapshot(meta, selectedSpirit);
+								const previewBonus = calcAdaptiveEnemyBonus({ difficulty: selectedDiff }, previewSnap, { isBoss: true, floorIdx: 0, meta });
+								return el("button", {
+									class: `fh-btn sm ${adaptiveOn ? "" : "ghost"}`,
+									title: !extAdaptive ? "已在扩展设置中全局关闭「将灵威压」" : previewBonus.active ? `当前将灵战力分 ${previewBonus.score}：1层首领 +${previewBonus.hpBonusPct}%血/+${previewBonus.extraArmor}甲/+${previewBonus.extraStartDraw}牌，结算灵韵与材料 +${previewBonus.rewardBonusPct}%` : "根据出战将灵养成与装备强度动态补偿敌方数值，并提高战后灵韵与材料结算奖励",
+									text: adaptiveOn ? `⚖ 动态威压:开${previewBonus.rewardBonusPct > 0 ? `(+${previewBonus.rewardBonusPct}%奖)` : ""}` : "○ 动态威压:关",
+									onClick: () => {
+										if (!extAdaptive) {
+											showToast("请先在扩展设置中启用「将灵威压（动态难度平衡）」");
+											return;
+										}
+										growth.adaptiveScale = !(growth.adaptiveScale !== false);
+										saveMeta(meta);
+										draw();
+										showToast(growth.adaptiveScale ? "已开启将灵威压：敌方随装备动态补强，结算资源同步加成" : "已关闭将灵威压：敌方仅按固定难度曲线出兵");
+									},
+								});
+							})(),
 							el("button", {
 								class: "fh-btn sm primary",
 								text: "培养/换装",
@@ -449,6 +470,9 @@ export function renderRunEndView(root, run, onBackToLobby) {
 	];
 
 	const gr = run.growthRewards || null;
+	if (gr?.adaptiveBonusPct > 0) {
+		rows.push(["将灵威压奖励加成", `灵韵与锻造材料 +${gr.adaptiveBonusPct}%`]);
+	}
 	const rewardBadges = gr
 		? RESOURCE_META.filter(rm => (gr[rm.key] || 0) > 0).map(rm =>
 				el("span", {
