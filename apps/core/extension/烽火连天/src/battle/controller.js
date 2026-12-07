@@ -9,13 +9,173 @@ import { getSetStatus, pickOne, resolveCharacterId, rollProb, sampleUnique } fro
 import { addLog, buildBattleReward, changeSilver, loseLife } from "../core/runState.js";
 import { recordRunEnd, recordStat } from "../core/achievements.js";
 import { buildSpiritSnapshot, calcAdaptiveEnemyBonus, calcGrowthPowerScore, getSpiritSkillText, isAdaptiveGrowthScaleEnabled } from "../core/spiritGrowth.js";
-import { directReload, loadMeta, saveRun } from "../core/storage.js";
+import { directReload, getExtConfig, loadMeta, saveRun } from "../core/storage.js";
 import { clearPrivatePile, initPrivatePile, pullFromPrivatePile, reclaimPrivateDiscards, returnCardToPrivatePile } from "./privatePile.js";
 import { resolveBattleSkillForItem } from "./itemSkills.js";
 import { MERCHANT_RELIC_SKILLS, equipSafeCard, pickSmithEquipSpec, resolveAvailableCardName } from "./npcSkills.js";
 import { applyFenghuoBattleComfortPatches, attachHorizontalWheelSupport, isAutoTriggerPassiveSkillsEnabled, isCompactPassiveSkillsEnabled, isDisableCountdownEnabled, purgeCountdownUi, refreshHandLayout, registerCompactPassiveCandidate, registerSkillSource, resetBattleSkillCompactRegistry, restoreFenghuoBattleComfortPatches, syncAutoTriggerPassiveSkills, syncCompactPassiveSkills } from "./comfort.js";
 import { enterFenghuoViewportMode, leaveFenghuoViewportMode } from "../ui/components.js";
 import { mountBattleHud, showBattleEndBanner, unmountBattleHud } from "../ui/battleHud.js";
+
+/** 判断指定难度下首领 BOSS 战是否由敌方首领先手（支持扩展配置 boss_turn_order：hard / normal_hard / all） */
+export function isDifficultyBossFirst(difficulty) {
+	const mode = getExtConfig("boss_turn_order", "hard");
+	if (mode === "all") return true;
+	if (mode === "normal_hard") return difficulty === "normal" || difficulty === "hard";
+	return Boolean((DIFFICULTIES[difficulty] || DIFFICULTIES.easy).bossFirst);
+}
+
+/** 判断某场战斗是否启用首领先手（玩家居中间顺位） */
+export function shouldBossActFirst(run, battle) {
+	return Boolean(battle?.kind === "boss" && isDifficultyBossFirst(run?.difficulty));
+}
+
+/**
+ * 规划战场物理座位（dataset.position = 0..totalSeats-1，逆时针递增）与行动顺位（seatNum = 1..totalSeats）
+ * - pos 0 固定为主将 game.me（屏幕正下方），携带副将时 pos 1 为副将（紧随主将之后行动）
+ * - 常规/精英/打劫/招募/华容道：玩家 1 号位先手，敌人顺序落座
+ * - 首领 BOSS 战：首领落座正对面 C 位，随从分列先动（左侧弧线）与后动（右侧弧线）两侧；
+ *   首领先手时玩家居中间顺位（常规 6 人局 4 号位；眷侣境还原 5 号位；慈母境刘禅 1 号先手放权、玩家 2 号位）
+ */
+export function planBattleSeating(run, battle, enemySpecs = [], { hasDeputy = false, deputyLabel = "副将", meLabel = "我方主将" } = {}) {
+	const slotStart = hasDeputy ? 2 : 1;
+	const totalSeats = slotStart + enemySpecs.length;
+	const bossFirst = shouldBossActFirst(run, battle);
+	const realmId = run?.currentRealmId || "";
+	const indexed = enemySpecs.map((spec, specIndex) => ({ spec, specIndex }));
+
+	const orderedByPosition = [];
+	let leaderPos = 0;
+
+	if (battle?.kind === "boss" && indexed.length > 0) {
+		const isCimuSpecial = bossFirst && realmId === "cimu" && indexed.some(x => x.spec.label === "刘禅");
+		let leaderEntry;
+		if (isCimuSpecial) {
+			leaderEntry = indexed.find(x => x.spec.label === "刘禅");
+		} else {
+			leaderEntry = indexed.find(x => x.spec.isBoss) || indexed[0];
+		}
+		const others = indexed.filter(x => x !== leaderEntry);
+		const m = others.length;
+		let beforeList = [];
+		let afterList = [];
+
+		if (isCimuSpecial) {
+			// 慈母境（BWIKI《百科全书》）：刘禅 1 号先手放权 → 玩家 2 号 → 母亲/子女 → 甘夫人末位（5 号）
+			const gan = others.find(x => x.spec.isBoss || x.spec.label === "甘夫人");
+			const rest = others.filter(x => x !== gan);
+			afterList = gan ? [...rest, gan] : rest;
+			beforeList = [];
+		} else if (bossFirst && realmId === "juanlv" && m >= 2) {
+			// 眷侣境（BWIKI《百科全书》）：首领先手时貂蝉(1) → 吕布(2) → 情侣(3/4) → 玩家(5) → 新娘子/大小乔/吴国太(6)
+			const tailPref = ["大小乔", "新娘子", "吴国太"];
+			let tail = null;
+			for (const name of tailPref) {
+				tail = others.find(x => x.spec.label === name);
+				if (tail) break;
+			}
+			if (!tail) tail = others[others.length - 1];
+			afterList = [tail];
+			const rest = others.filter(x => x !== tail);
+			const lvbu = rest.find(x => x.spec.label === "吕布");
+			beforeList = lvbu ? [lvbu, ...rest.filter(x => x !== lvbu)] : rest;
+		} else {
+			// 常规 22 境：先动随从 floor(M/2) 名 + 后动随从 ceil(M/2) 名，BOSS 居正对面 C 位
+			const beforeCap = Math.floor(m / 2);
+			const afterCap = m - beforeCap;
+			const remaining = [...others];
+
+			// 音律境左右双鼓：左鼓落先动侧紧贴嵇康左翼（leaderPos+1），右鼓落后动侧紧贴嵇康右翼（leaderPos-1）
+			let pinnedRightDrum = null;
+			if (realmId === "yinlv") {
+				const lDrumIdx = remaining.findIndex(x => x.spec.label === "左鼓");
+				if (lDrumIdx >= 0 && beforeList.length < beforeCap) {
+					beforeList.push(remaining.splice(lDrumIdx, 1)[0]);
+				}
+				const rDrumIdx = remaining.findIndex(x => x.spec.label === "右鼓");
+				if (rDrumIdx >= 0 && afterCap > 0) {
+					pinnedRightDrum = remaining.splice(rDrumIdx, 1)[0];
+				}
+			}
+
+			// 其余随从交错分配至先动/后动两侧，避免强力特化随从全堆在玩家之前
+			const freeAfterCap = afterCap - (pinnedRightDrum ? 1 : 0);
+			let turnBefore = beforeList.length <= afterList.length + (pinnedRightDrum ? 1 : 0);
+			for (const entry of remaining) {
+				if (turnBefore && beforeList.length < beforeCap) {
+					beforeList.push(entry);
+				} else if (!turnBefore && afterList.length < freeAfterCap) {
+					afterList.push(entry);
+				} else if (beforeList.length < beforeCap) {
+					beforeList.push(entry);
+				} else {
+					afterList.push(entry);
+				}
+				turnBefore = !turnBefore;
+			}
+			if (pinnedRightDrum) afterList.push(pinnedRightDrum);
+		}
+
+		// 物理座位沿逆时针填充：afterList(玩家下家/右侧) -> leader(正上方C位) -> beforeList(首领下家/左侧)
+		for (const e of afterList) orderedByPosition.push(e);
+		leaderPos = slotStart + afterList.length;
+		orderedByPosition.push(leaderEntry);
+		for (const e of beforeList) orderedByPosition.push(e);
+	} else {
+		for (const e of indexed) orderedByPosition.push(e);
+		leaderPos = slotStart;
+	}
+
+	const firstPos = bossFirst && enemySpecs.length > 0 ? leaderPos : 0;
+	const calcSeatNum = pos => ((pos - firstPos + totalSeats) % totalSeats) + 1;
+	const meSeatNum = calcSeatNum(0);
+	const deputySeatNum = hasDeputy ? calcSeatNum(1) : null;
+
+	const enemyAssignments = [];
+	const specIndexToInfo = new Map();
+	for (let i = 0; i < orderedByPosition.length; i++) {
+		const { spec, specIndex } = orderedByPosition[i];
+		const position = slotStart + i;
+		const seatNum = calcSeatNum(position);
+		const isFirstActor = position === firstPos;
+		const actsBeforeMe = seatNum < meSeatNum;
+		const item = { spec, specIndex, position, seatNum, isFirstActor, actsBeforeMe };
+		enemyAssignments.push(item);
+		specIndexToInfo.set(specIndex, item);
+	}
+
+	const turnOrder = [{ kind: "me", seatNum: meSeatNum, position: 0, label: meLabel, isBoss: false, isFirstActor: firstPos === 0, actsBeforeMe: false, specIndex: -1 }];
+	if (hasDeputy) {
+		turnOrder.push({ kind: "deputy", seatNum: deputySeatNum, position: 1, label: deputyLabel, isBoss: false, isFirstActor: false, actsBeforeMe: false, specIndex: -1 });
+	}
+	for (const a of enemyAssignments) {
+		turnOrder.push({
+			kind: "enemy",
+			seatNum: a.seatNum,
+			position: a.position,
+			label: a.spec.label,
+			isBoss: Boolean(a.spec.isBoss),
+			isFirstActor: a.isFirstActor,
+			actsBeforeMe: a.actsBeforeMe,
+			specIndex: a.specIndex,
+		});
+	}
+	turnOrder.sort((a, b) => a.seatNum - b.seatNum);
+
+	return {
+		totalSeats,
+		bossFirst,
+		firstPos,
+		leaderPos,
+		meSeatNum,
+		deputySeatNum,
+		enemiesBeforeMe: enemyAssignments.filter(a => a.actsBeforeMe).length,
+		enemiesAfterMe: enemyAssignments.filter(a => !a.actsBeforeMe).length,
+		enemyAssignments,
+		specIndexToInfo,
+		turnOrder,
+	};
+}
 
 /** 从可选技能候选组 [["repojun","pojun"], ...] 中解析当前 lib.skill 实际存在的技能 ID */
 function resolveOptionalSkills(groups = []) {
@@ -495,6 +655,12 @@ export function buildEnemySpecs(run, battle, { spiritSnapshot = null, meta = nul
 				variantNote: prof.variantNote,
 			});
 		}
+		// 枪王境彩蛋：张绣 50% 随机在先动/后动侧之间轮换（冻结后战前侦察与实战一致）
+		if (realm.id === "qiangwang" && specs.length >= 3 && Math.random() < 0.5) {
+			const tmp = specs[1];
+			specs[1] = specs[2];
+			specs[2] = tmp;
+		}
 		return finalizeEnemySpecs(specs, run, battle, diffCfg, floorIdx, spSnap, activeMeta);
 	}
 
@@ -573,7 +739,14 @@ export function previewEnemySummary(run, battle) {
 			}
 		}
 	}
-	return battle._frozenSpecs.map(s => {
+	const depInst = run.selectedDeputyUid ? (run.deputies || []).find(d => d.uid === run.selectedDeputyUid && d.usesLeft > 0) : null;
+	const seating = planBattleSeating(run, battle, battle._frozenSpecs, {
+		hasDeputy: Boolean(depInst),
+		deputyLabel: depInst?.name || "副将",
+		meLabel: lib.translate?.[run.selectedGeneral] || "我方主将",
+	});
+	battle._seatingPlan = seating;
+	return battle._frozenSpecs.map((s, idx) => {
 		const { keptInnate, extra } = resolveEffectiveEnemySkills(s.charId, s);
 		// 自定义 NPC 与魔改角色展示全部实际生效技能，常规武将重点展示附加/境域技能（避免冗长）
 		const showInnate = s.charId?.startsWith("fh_npc_") || s.isVariant ? keptInnate : [];
@@ -590,6 +763,7 @@ export function previewEnemySummary(run, battle) {
 				return rn ? lib.translate?.[rn] || rn : null;
 			})
 			.filter(Boolean);
+		const seatInfo = seating.specIndexToInfo.get(idx);
 		return {
 			charId: s.charId,
 			name: s.label,
@@ -598,6 +772,10 @@ export function previewEnemySummary(run, battle) {
 			startHand: 4 + (s.extraDraw || 0),
 			turnDraw: s.pressure?.turnDraw || 0,
 			extraSlash: s.pressure?.extraSlash || 0,
+			seatNum: seatInfo?.seatNum ?? idx + 2,
+			position: seatInfo?.position ?? idx + 1,
+			isFirstActor: Boolean(seatInfo?.isFirstActor),
+			actsBeforeMe: Boolean(seatInfo?.actsBeforeMe),
 			startEquips,
 			isBoss: s.isBoss,
 			isVariant: Boolean(s.isVariant),
@@ -1176,10 +1354,17 @@ export async function launchBattle(run, battle, startEvent = null) {
 	// 同步被动技能收纳状态（纯修改 nopop，绝不影响触发技、mod 或 init 生效）
 	syncCompactPassiveSkills(isCompactPassiveSkillsEnabled(), me);
 
-	// 分配副将（紧随主将或对侧，固定 AI 托管，不赋予 game.me 控制权）
-	let seatIdx = 1;
+	// 规划物理座位与行动顺位（BOSS 战首领居正对面 C 位、先手时玩家居中间顺位；眷侣 5 号 / 慈母 2 号）
+	const seating = planBattleSeating(run, battle, enemySpecs, {
+		hasDeputy,
+		deputyLabel: deputyInst?.name || "副将",
+		meLabel: lib.translate?.[run.selectedGeneral] || "我方主将",
+	});
+	battle._seatingPlan = seating;
+
+	// 分配副将（固定 pos 1 紧随主将之后行动，AI 托管）
 	if (hasDeputy) {
-		const depPlayer = game.players[seatIdx++];
+		const depPlayer = game.players[1];
 		const depDef = DEPUTY_MAP[deputyInst.id];
 		depPlayer.identity = "zhong";
 		depPlayer.side = true;
@@ -1200,10 +1385,10 @@ export async function launchBattle(run, battle, startEvent = null) {
 		recordStat("deputyUsed", 1, true, run.difficulty);
 	}
 
-	// 分配敌方角色（严格支持 replaceSkills / removeSkills / removeSkillNames / skipSkillIfHasName / fh_diff_pressure 与自定义展示名）
-	let bossPlayer = null;
-	for (const spec of enemySpecs) {
-		const ep = game.players[seatIdx++];
+	// 按 seating.enemyAssignments 分配敌方物理座位（支持 replaceSkills / removeSkillNames / fh_diff_pressure 与自定义展示名）
+	for (const assign of seating.enemyAssignments) {
+		const { spec, position } = assign;
+		const ep = game.players[position];
 		ep.identity = "fan";
 		ep.side = false;
 		ep.identityShown = true;
@@ -1244,7 +1429,6 @@ export async function launchBattle(run, battle, startEvent = null) {
 		}
 		ep.addSkill("fh_bingjin");
 		ep._fhExtraDraw = spec.extraDraw || 0;
-		if (spec.isBoss && !bossPlayer) bossPlayer = ep;
 	}
 	// 全场技能挂载完成后再同步一次无选择自动发动（覆盖所有动态挂载的 fh_* 锁定技）
 	syncAutoTriggerPassiveSkills(isAutoTriggerPassiveSkillsEnabled());
@@ -1281,8 +1465,15 @@ export async function launchBattle(run, battle, startEvent = null) {
 		}
 	}
 
-	// 决定先手角色：困难模式的首领战由首领率先行动，其余均由 0 号位玩家先手
-	const firstPlayer = diffCfg.bossFirst && battle.kind === "boss" && bossPlayer ? bossPlayer : me;
+	// 决定先手角色并在 gameStart 前预同步 1..N 行动号位（确保开局技与 UI 角标直接读到真实顺位）
+	const firstPlayer = game.players[seating.firstPos] || me;
+	_status.roundStart = firstPlayer;
+	let seatNo = 1;
+	let curSeatPlayer = firstPlayer;
+	while (curSeatPlayer && curSeatPlayer.getSeatNum() === 0 && seatNo <= totalSeats) {
+		curSeatPlayer.setSeatNum(seatNo++);
+		curSeatPlayer = curSeatPlayer.next;
+	}
 
 	// 按无名杀标准模式顺序同步状态、触发 gameStart（设置 _status.gameStarted 与开局技）并初始化录像信息
 	if (typeof game.showIdentity === "function") game.showIdentity(true);
@@ -1334,7 +1525,7 @@ export async function launchBattle(run, battle, startEvent = null) {
 	if (isDisableCountdownEnabled()) purgeCountdownUi();
 
 	if (firstPlayer !== me) {
-		game.log(`【困难模式】首领`, firstPlayer, "率先行动！");
+		game.log(`【${diffCfg.name}·首领战】`, firstPlayer, `（1号位）率先行动，我方居第 ${seating.meSeatNum}/${totalSeats} 号位（先动敌将 ${seating.enemiesBeforeMe} 名、后动 ${seating.enemiesAfterMe} 名）！`);
 	}
 
 	// 若在 gameStart / gameDraw 期间已分出胜负（例如极端开局扣血），直接等待玩家确认返回地图

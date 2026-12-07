@@ -881,12 +881,15 @@ function openBattleGearModal(run) {
 	}
 
 	function renderEnemiesTab() {
-		const others = [...(game.players || []), ...(game.dead || [])].filter(p => p && p !== game.me);
+		const others = [...(game.players || []), ...(game.dead || [])].filter(p => p && p !== game.me).sort((a, b) => (a.getSeatNum?.() || 99) - (b.getSeatNum?.() || 99));
+		const meSeat = game.me?.getSeatNum?.() || 0;
 		let shown = 0;
 		for (const p of others) {
 			const name = stripHtmlToText(p._fhDisplayName || lib.translate?.[p.name1] || lib.translate?.[p.name] || p.name || "武将");
 			const isAlly = p.side === true;
 			const isDead = !p.isAlive?.();
+			const seatNum = p.getSeatNum?.() || 0;
+			const seatTag = seatNum > 0 ? `${seatNum}号位${!isAlly && meSeat > 1 ? (seatNum === 1 ? "·先手" : seatNum < meSeat ? "·先动" : "·后动") : ""} · ` : "";
 			const roleTag = isAlly ? "友方副将" : p._fhIsBoss ? "首领" : "敌将";
 			const skList = [...new Set(Array.isArray(p.skills) ? p.skills : [])].filter(sk => sk !== "fh_bingjin" && lib.skill?.[sk] && !lib.skill[sk].sub);
 			const metas = skList.map(getSkillDisplayMeta);
@@ -898,7 +901,7 @@ function openBattleGearModal(run) {
 			const equips = typeof p.getCards === "function" ? p.getCards("e").map(c => lib.translate?.[c.name] || c.name) : [];
 			content.appendChild(
 				el("div", { class: `fh-side-card fh-enemy-card${isDead ? " dead" : ""}` }, [
-					el("div", { class: "fh-sk-head" }, [el("strong", { text: `${name}（${roleTag}${isDead ? " · 已阵亡" : ""}）`, style: { color: isAlly ? "#86efac" : p._fhIsBoss ? "#fca5a5" : "#fde68a" } }), el("span", { class: "fh-muted", text: `体力 ${p.hp}/${p.maxHp}${p.hujia ? ` +${p.hujia}甲` : ""} · 手牌 ${handNum}` })]),
+					el("div", { class: "fh-sk-head" }, [el("strong", { text: `${name}（${seatTag}${roleTag}${isDead ? " · 已阵亡" : ""}）`, style: { color: isAlly ? "#86efac" : p._fhIsBoss ? "#fca5a5" : "#fde68a" } }), el("span", { class: "fh-muted", text: `体力 ${p.hp}/${p.maxHp}${p.hujia ? ` +${p.hujia}甲` : ""} · 手牌 ${handNum}` })]),
 					equips.length ? el("div", { class: "fh-muted", style: { marginTop: "2px", color: "#93c5fd" }, text: `装备：${equips.join("、")}` }) : null,
 					matchedMetas.length
 						? el(

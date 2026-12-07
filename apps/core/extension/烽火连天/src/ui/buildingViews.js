@@ -1,5 +1,5 @@
 // 五大建筑弹窗、随机事件、战前备战、战后奖励与串行待处理提示队列
-import { calcPrice, DIFFICULTIES, getPriceFactor } from "../constants.js";
+import { calcPrice, getPriceFactor } from "../constants.js";
 import { DEPUTY_MAP, CAVALRY_DEPUTIES, ALL_DEPUTIES } from "../data/deputy.js";
 import { EVENTS } from "../data/events.js";
 import { ITEM_MAP } from "../data/items.js";
@@ -1107,22 +1107,35 @@ export function openEventModal(run, cell, { onRefresh, onStartBattle, onProcessP
 
 /** 7. 战前备战确认弹窗（可切换主将/AI副将、预览敌方词缀、使用【对敌计策】跳过） */
 export function openBattlePrepModal(run, battle, { onConfirmBattle, onSkipBattle, onOpenRoster, onOpenBag }) {
-	const diffCfg = DIFFICULTIES[run.difficulty] || DIFFICULTIES.easy;
 	const realm = REALM_MAP[run.currentRealmId];
 	const preview = previewEnemySummary(run, battle);
-	const bossFirst = diffCfg.bossFirst && battle.kind === "boss";
+	const seating = battle._seatingPlan || null;
+	const bossFirst = Boolean(seating?.bossFirst);
 	const canSkip = run.skipNextBattle && battle.kind !== "boss";
 	const dep = run.selectedDeputyUid ? run.deputies.find(d => d.uid === run.selectedDeputyUid) : null;
 
 	const sp = SPIRIT_MAP[run.spiritId] || SPIRIT_MAP.none;
 	const mainInfo = getCharInfo(run.selectedGeneral);
 	const adaptiveInfo = preview.find(e => e.adaptiveInfo?.active)?.adaptiveInfo || battle._adaptiveMeta || null;
+	const renderSeatBadge = e => {
+		if (!seating || battle.kind !== "boss") return null;
+		const label = e.isFirstActor ? `${e.seatNum}号·先手` : e.actsBeforeMe ? `${e.seatNum}号·先动` : `${e.seatNum}号·后动`;
+		const color = e.isFirstActor ? "#fca5a5" : e.actsBeforeMe ? "#fdba74" : "#93c5fd";
+		const borderColor = e.isFirstActor ? "rgba(248,113,113,0.6)" : e.actsBeforeMe ? "rgba(251,146,60,0.5)" : "rgba(96,165,250,0.45)";
+		const bg = e.isFirstActor ? "rgba(185,28,28,0.25)" : e.actsBeforeMe ? "rgba(194,65,12,0.2)" : "rgba(30,64,175,0.2)";
+		return el("span", {
+			class: "fh-tag xs",
+			text: label,
+			title: e.actsBeforeMe ? "首轮将在我方之前行动，请优先准备防御/减伤" : "首轮将在我方之后行动，可抢先集火或控制",
+			style: { color, borderColor, background: bg },
+		});
+	};
 	const renderEnemyCard = (e, { showSkillNotes = false } = {}) =>
 		el("div", { class: "fh-side-card fh-prep-card", style: { borderColor: e.isBoss ? "#f87171" : e.isVariant ? "#c084fc" : undefined } }, [
 			el("div", { class: "fh-row", style: { gap: "10px", alignItems: "center" } }, [
 				renderAvatar(e.charId, e.name, false, { borderColor: e.isBoss ? "#f87171" : e.isVariant ? "#c084fc" : undefined }),
 				el("div", { style: { flex: "1", minWidth: "0" } }, [
-					el("div", { class: "fh-row-between", style: { gap: "6px", flexWrap: "wrap" } }, [el("div", { class: "fh-row", style: { gap: "5px", alignItems: "center", minWidth: "0", flexWrap: "wrap" } }, [el("strong", { style: { color: e.isBoss ? "#fca5a5" : "#f3ead8", fontSize: "13.5px" } }, [e.isBoss ? iconText("boss", e.name, { size: 13, color: "#f87171" }) : e.name]), e.isVariant ? el("span", { class: "fh-tag xs", text: "境域魔改", title: e.variantNote || "此角色在本境拥有专属魔改技能", style: { color: "#e9d5ff", borderColor: "rgba(192,132,252,0.55)", background: "rgba(126,34,206,0.22)" } }) : null]), el("div", { class: "fh-row", style: { gap: "4px", flexShrink: "0", flexWrap: "wrap" } }, [el("span", { class: "fh-tag xs", text: `${e.hp} 血`, style: { color: "#f87171" } }), e.startArmor > 0 ? el("span", { class: "fh-tag xs", text: `+${e.startArmor} 甲`, style: { color: "#93c5fd", borderColor: "rgba(96,165,250,0.45)" } }) : null, el("span", { class: "fh-tag xs", text: `${e.startHand ?? 4} 牌`, title: `开局起手 ${e.startHand ?? 4} 张牌`, style: { color: (e.startHand ?? 4) > 4 ? "#fde68a" : "#cbd5e1", borderColor: (e.startHand ?? 4) > 4 ? "rgba(251,191,36,0.45)" : undefined } }), e.turnDraw > 0 ? el("span", { class: "fh-tag xs", text: `回+${e.turnDraw}牌`, title: `摸牌阶段额外摸 ${e.turnDraw} 张牌`, style: { color: "#6ee7b7", borderColor: "rgba(52,211,153,0.45)" } }) : null, e.extraSlash > 0 ? el("span", { class: "fh-tag xs", text: `杀+${e.extraSlash}`, title: `出牌阶段额外使用 ${e.extraSlash} 张【杀】`, style: { color: "#fdba74", borderColor: "rgba(251,146,60,0.45)" } }) : null])]),
+					el("div", { class: "fh-row-between", style: { gap: "6px", flexWrap: "wrap" } }, [el("div", { class: "fh-row", style: { gap: "5px", alignItems: "center", minWidth: "0", flexWrap: "wrap" } }, [el("strong", { style: { color: e.isBoss ? "#fca5a5" : "#f3ead8", fontSize: "13.5px" } }, [e.isBoss ? iconText("boss", e.name, { size: 13, color: "#f87171" }) : e.name]), renderSeatBadge(e), e.isVariant ? el("span", { class: "fh-tag xs", text: "境域魔改", title: e.variantNote || "此角色在本境拥有专属魔改技能", style: { color: "#e9d5ff", borderColor: "rgba(192,132,252,0.55)", background: "rgba(126,34,206,0.22)" } }) : null]), el("div", { class: "fh-row", style: { gap: "4px", flexShrink: "0", flexWrap: "wrap" } }, [el("span", { class: "fh-tag xs", text: `${e.hp} 血`, style: { color: "#f87171" } }), e.startArmor > 0 ? el("span", { class: "fh-tag xs", text: `+${e.startArmor} 甲`, style: { color: "#93c5fd", borderColor: "rgba(96,165,250,0.45)" } }) : null, el("span", { class: "fh-tag xs", text: `${e.startHand ?? 4} 牌`, title: `开局起手 ${e.startHand ?? 4} 张牌`, style: { color: (e.startHand ?? 4) > 4 ? "#fde68a" : "#cbd5e1", borderColor: (e.startHand ?? 4) > 4 ? "rgba(251,191,36,0.45)" : undefined } }), e.turnDraw > 0 ? el("span", { class: "fh-tag xs", text: `回+${e.turnDraw}牌`, title: `摸牌阶段额外摸 ${e.turnDraw} 张牌`, style: { color: "#6ee7b7", borderColor: "rgba(52,211,153,0.45)" } }) : null, e.extraSlash > 0 ? el("span", { class: "fh-tag xs", text: `杀+${e.extraSlash}`, title: `出牌阶段额外使用 ${e.extraSlash} 张【杀】`, style: { color: "#fdba74", borderColor: "rgba(251,146,60,0.45)" } }) : null])]),
 					e.startEquips?.length ? el("div", { style: { marginTop: "3px", fontSize: "11.5px", color: "#fcd34d" }, text: `装备：${e.startEquips.map(n => `【${n}】`).join("")}` }) : null,
 					e.shopStockCount != null ? el("div", { style: { marginTop: "2px", fontSize: "11px", color: "#67e8f9" }, text: `货架余牌：${e.shopStockCount} 张（买空可削弱【货架】）` }) : null,
 					e.variantNote ? el("div", { style: { marginTop: "2px", fontSize: "11px", color: "#d8b4fe" }, text: `⚠ ${e.variantNote}` }) : null,
@@ -1156,7 +1169,39 @@ export function openBattlePrepModal(run, battle, { onConfirmBattle, onSkipBattle
 
 	const isSharedEggTeam = battle.kind === "huarong" && preview.length >= 4;
 	const bossItem = !isSharedEggTeam ? preview.find(e => e.isBoss && e.skillDetails?.some(sd => sd.desc)) : null;
-	const otherItems = bossItem ? preview.filter(e => e !== bossItem) : preview;
+	const otherItems = (bossItem ? preview.filter(e => e !== bossItem) : preview).slice().sort((a, b) => (a.seatNum || 99) - (b.seatNum || 99));
+	const turnOrderBanner =
+		battle.kind === "boss" && seating?.turnOrder?.length
+			? el(
+					"div",
+					{
+						class: "fh-side-card",
+						style: {
+							padding: "6px 10px",
+							fontSize: "11.5px",
+							borderColor: bossFirst ? "rgba(248,113,113,0.45)" : "rgba(147,197,253,0.35)",
+							background: bossFirst ? "rgba(185,28,28,0.09)" : "rgba(30,58,138,0.1)",
+						},
+					},
+					[
+						el("div", { class: "fh-row", style: { gap: "4px", flexWrap: "wrap", alignItems: "center" } }, [
+							el("span", { style: { color: "#e2e8f0", fontWeight: "600", marginRight: "2px" }, text: "行动顺位：" }),
+							...seating.turnOrder.flatMap((t, idx) => {
+								const isMe = t.kind === "me";
+								const isDep = t.kind === "deputy";
+								const chipColor = isMe ? "#fde047" : isDep ? "#86efac" : t.isFirstActor ? "#fca5a5" : t.actsBeforeMe ? "#fdba74" : "#93c5fd";
+								const chipBg = isMe ? "rgba(234,179,8,0.22)" : isDep ? "rgba(22,163,74,0.18)" : t.actsBeforeMe ? "rgba(194,65,12,0.18)" : "rgba(30,64,175,0.16)";
+								const chip = el("span", {
+									class: "fh-tag xs",
+									text: `${t.seatNum}.${isMe ? `★${t.label}` : t.isBoss ? `${t.label}(首)` : t.label}`,
+									style: { color: chipColor, background: chipBg, borderColor: chipColor },
+								});
+								return idx === 0 ? [chip] : [el("span", { style: { color: "#94a3b8", fontSize: "10px" }, text: "→" }), chip];
+							}),
+						]),
+					]
+				)
+			: null;
 	const sharedSkillNotes = isSharedEggTeam ? (preview[0]?.skillDetails || []).filter(sd => sd.desc) : [];
 	const adaptiveBanner = adaptiveInfo?.active
 		? el("div", {
@@ -1172,6 +1217,7 @@ export function openBattlePrepModal(run, battle, { onConfirmBattle, onSkipBattle
 			})
 		: null;
 	const enemySection = el("div", { class: "fh-prep-stack" }, [
+		turnOrderBanner,
 		adaptiveBanner,
 		bossItem ? renderEnemyCard(bossItem, { showSkillNotes: true }) : null,
 		otherItems.length
@@ -1192,7 +1238,7 @@ export function openBattlePrepModal(run, battle, { onConfirmBattle, onSkipBattle
 
 	const m = openModal({
 		title: iconText("swords", `战前备战 · ${battle.label}`, { size: 17, color: "#fca5a5" }),
-		subtitle: bossFirst ? "⚠ 困难模式首领战：敌方首领将率先行动！" : `我方 0 号位先手 · 所在境域：${realm?.name || ""}`,
+		subtitle: bossFirst && seating ? `⚠ 首领先手：我方居第 ${seating.meSeatNum}/${seating.totalSeats} 号位（先抗 ${seating.enemiesBeforeMe} 敌、后手 ${seating.enemiesAfterMe} 敌 · 所在境域：${realm?.name || ""}）` : battle.kind === "boss" ? `我方 1 号位先手 · 首领居正对面 C 位（可在扩展设置切换首领先手） · ${realm?.name || ""}` : `我方 1 号位先手 · 所在境域：${realm?.name || ""}`,
 		sceneBg: realm ? getRealmBgUrl(realm.id) : "",
 		body: [
 			battle.desc ? el("div", { class: "fh-side-card", style: { fontSize: "12.5px", color: "#fde68a" }, text: battle.desc }) : null,

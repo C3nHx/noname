@@ -135,6 +135,9 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 							const unlocked = isDiffUnlocked(id);
 							const sel = selectedDiff === id;
 							const diffArt = resolveFirstArtUrl(id === "hard" ? SCENE_ART.diffHard : id === "normal" ? SCENE_ART.diffNormal : SCENE_ART.diffEasy);
+							const bossOrderMode = getExtConfig("boss_turn_order", "hard");
+							const bossActsFirst = bossOrderMode === "all" || (bossOrderMode === "normal_hard" && (id === "normal" || id === "hard")) || d.bossFirst;
+							const diffDesc = bossActsFirst && !d.bossFirst ? d.desc.replace("我方 0 号位先手", "首领战敌方先手（我方中间顺位）") : d.desc;
 							return el(
 								"div",
 								{
@@ -148,7 +151,20 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 										draw();
 									},
 								},
-								[diffArt ? el("img", { class: "fh-card-bg-img", src: diffArt, alt: "", onError: e => e.currentTarget.remove() }) : null, el("div", { class: "fh-card-fg" }, [el("div", { class: "fh-row-between" }, [el("strong", { text: `${d.name}（${d.alias}）`, style: { fontSize: "16px", color: id === "hard" ? "#fca5a5" : id === "normal" ? "#7dd3fc" : "#86efac" } }), el("span", { class: "fh-tag", text: `${d.floors} 层地图`, style: { color: "#fde68a" } })]), el("div", { style: { fontSize: "12px", color: "#ede2cc", lineHeight: "1.6", marginTop: "6px" }, text: d.desc }), el("div", { class: "fh-row-between", style: { marginTop: "8px" } }, [el("span", { class: "fh-muted", text: d.bossFirst ? "⚠ 首领先手" : "我方先手" }), el("span", { class: "fh-muted", text: unlocked ? `已通关 ${meta.wins[id] || 0} 次` : "未解锁" })])])]
+								[
+									diffArt ? el("img", { class: "fh-card-bg-img", src: diffArt, alt: "", onError: e => e.currentTarget.remove() }) : null,
+									el("div", { class: "fh-card-fg" }, [
+										el("div", { class: "fh-row-between" }, [el("strong", { text: `${d.name}（${d.alias}）`, style: { fontSize: "16px", color: id === "hard" ? "#fca5a5" : id === "normal" ? "#7dd3fc" : "#86efac" } }), el("span", { class: "fh-tag", text: `${d.floors} 层地图`, style: { color: "#fde68a" } })]),
+										el("div", { style: { fontSize: "12px", color: "#ede2cc", lineHeight: "1.6", marginTop: "6px" }, text: diffDesc }),
+										el("div", { class: "fh-row-between", style: { marginTop: "8px" } }, [
+											el("span", {
+												class: "fh-muted",
+												text: bossActsFirst ? "⚠ 首领先手（我方中间顺位）" : "我方先手",
+											}),
+											el("span", { class: "fh-muted", text: unlocked ? `已通关 ${meta.wins[id] || 0} 次` : "未解锁" }),
+										]),
+									]),
+								]
 							);
 						})
 					),
