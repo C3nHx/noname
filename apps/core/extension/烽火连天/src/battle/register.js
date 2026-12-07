@@ -83,6 +83,18 @@ export function buildAllSkillsAndTranslate() {
 		...spiritTranslate,
 		...npcTranslate,
 	};
+	for (const sk of Object.values(skill)) {
+		// 补齐限定技标准引擎元数据，确保动态注入路径也能正确显示标记与置灰状态
+		if (sk?.limited) {
+			sk.mark ??= true;
+			sk.intro ??= {};
+			sk.intro.content ??= "limited";
+			sk.skillAnimation ??= true;
+			sk.init ??= (player, skillId) => {
+				player.storage[skillId] = false;
+			};
+		}
+	}
 	for (const item of ITEMS) {
 		const bind = ITEM_SKILL_BINDINGS[item.id];
 		if (bind?.custom && !translate[`${bind.custom}_info`]) {

@@ -14,6 +14,26 @@ function prob(base) {
 	return rollProb(curRun(), base);
 }
 
+/** 与【张妈的作业本】不联动/禁重入的祖先事件集合（自身收回连锁及恒定手牌数强制调整技） */
+const ZUOYE_EXCLUDED_PARENTS = new Set(["fh_pas_zuoye", "potwuyi", "potwuyi_gaoda", "boss_juejing", "boss_juejing2", "dclingxi", "dclingxi_effect"]);
+
+/** 沿 GameEvent 父链检查是否位于指定技能/事件上下文内 */
+function hasAncestorEvent(event, nameSet, maxDepth = 64) {
+	let cur = event?.getParent?.();
+	let depth = 0;
+	while (cur && depth < maxDepth) {
+		if ((cur.name && nameSet.has(cur.name)) || (cur.skill && nameSet.has(cur.skill)) || (cur._skill && nameSet.has(cur._skill))) {
+			return true;
+		}
+		if (!cur.name) break;
+		const next = cur.getParent?.();
+		if (!next || next === cur) break;
+		cur = next;
+		depth++;
+	}
+	return false;
+}
+
 /** 道具 ID -> 牌局内技能映射（native 优先，缺失时走 fallback） */
 export const ITEM_SKILL_BINDINGS = {
 	// === 22 主动道具（xiaoxiongmao 在宝物台生效，jiuweihu 转发为 jiuweihuActiveId） ===
@@ -1340,8 +1360,17 @@ export const itemSkills = {
 		trigger: { player: "loseAfter" },
 		filter(event, player) {
 			if (event.type !== "discard" || !event.cards || event.cards.length < 3) return false;
+			if (event.discarder && event.discarder !== player) return false;
 			const parent = event.getParent("discard");
-			return parent && parent.getParent()?.name !== "phaseDiscard";
+			if (!parent || parent.name !== "discard") return false;
+			// 精确排除弃牌阶段规则弃牌（phaseDiscard -> chooseToDiscard -> discard），同时不误伤弃牌阶段内由技能触发的弃牌
+			const discardOwner = parent.getParent();
+			if (discardOwner?.name === "phaseDiscard" || (discardOwner?.name === "chooseToDiscard" && discardOwner.getParent()?.name === "phaseDiscard")) {
+				return false;
+			}
+			// 排除自身收回引发的连锁弃牌，以及势赵云【武翊】/高达【绝境】/【灵犀】等恒定手牌数强弃，杜绝死循环
+			if (hasAncestorEvent(parent, ZUOYE_EXCLUDED_PARENTS)) return false;
+			return true;
 		},
 		async content(_e, trigger, player) {
 			// 仅回收仍在弃牌堆/私人弃牌堆中的卡牌并同步标记，不强抢他人手牌

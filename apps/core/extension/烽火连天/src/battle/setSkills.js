@@ -5,10 +5,15 @@ import { ZHULU_CARD_NAMES } from "../constants.js";
 import { getCharInfo, getEligibleGeneralPool, pickOne, randInt, resolveSkillId, sampleUnique } from "../core/helpers.js";
 import { cleanRevivedPlayerState } from "./damageUtils.js";
 
-/** 记录玩家发动限定技次数（供【张绣的披风】增伤与【驴】重置使用） */
+/** 记录玩家发动限定技次数（供【张绣的披风】增伤与【驴】/【甘宁的铃铛】重置使用），并调用原生 awakenSkill 真正禁用该限定技 */
 export function markLimitedUsed(player, skillId) {
 	player.storage.fh_limited_count = (player.storage.fh_limited_count || 0) + 1;
-	player.awakenedSkills.add(skillId);
+	if (typeof player.awakenSkill === "function") {
+		player.awakenSkill(skillId);
+	} else {
+		player.awakenedSkills?.add?.(skillId);
+		player.storage[skillId] = true;
+	}
 	player.storage.fh_used_limited ??= [];
 	if (!player.storage.fh_used_limited.includes(skillId)) {
 		player.storage.fh_used_limited.push(skillId);
