@@ -2418,6 +2418,30 @@ body.fh-in-battle .hand-cards .card.selected {
 }
 
 /* 3. 十周年 UI 技能栏防爆屏（严格收束在主将与手牌之间的专属列内，动态限高绝不遮挡「结束出牌」） */
+/* 禁用原生全局 div 0.5s 过渡动画，避免回合内增减技能或确认栏显隐时技能栏反复变形抖动 */
+body.fh-in-battle #arena > .skill-control,
+body.fh-in-battle #arena > .skill-controlzuoshou,
+body.fh-in-battle #arena > .gskill-control,
+body.fh-in-battle #arena > .skill-control > .enable,
+body.fh-in-battle #arena > .skill-control > .trigger,
+body.fh-in-battle #arena > .skill-control > .combined,
+body.fh-in-battle #arena > .skill-controlzuoshou > .enable,
+body.fh-in-battle #arena > .skill-controlzuoshou > .trigger,
+body.fh-in-battle #arena > .skill-controlzuoshou > .combined,
+body.fh-in-battle #arena > .gskill-control > .enable,
+body.fh-in-battle #arena > .gskill-control > .trigger {
+	transition: none !important;
+}
+
+body.fh-in-battle #arena > .skill-control .skillitem,
+body.fh-in-battle #arena > .skill-control .xiandingji,
+body.fh-in-battle #arena > .skill-controlzuoshou .skillitem,
+body.fh-in-battle #arena > .skill-controlzuoshou .xiandingji,
+body.fh-in-battle #arena > .gskill-control .skillitem,
+body.fh-in-battle #arena > .gskill-control .xiandingji {
+	transition: opacity 0.12s ease, filter 0.12s ease !important;
+}
+
 body.fh-in-battle #arena > .skill-control.fh-skill-crowded,
 body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded,
 body.fh-in-battle #arena > .gskill-control.fh-skill-crowded {
