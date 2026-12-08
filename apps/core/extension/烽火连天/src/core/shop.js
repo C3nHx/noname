@@ -312,6 +312,18 @@ export function ensureBlacksmithData(run, cell) {
 	return cell.data;
 }
 
+/** 预览铁匠铺锻造各档产出概率（返回 0–1 小数，总和严格为 1） */
+export function previewForgeChances(materials = []) {
+	const cnt = Math.min(3, Math.max(0, materials.length || 0));
+	if (cnt === 0) return { puyuan: 0, rare: 0, common: 0 };
+	const rareCount = materials.filter(c => c && isRareCard(c.name)).length;
+	const puyuan = cnt === 3 ? 0.12 + rareCount * 0.08 : cnt === 2 ? 0.06 + rareCount * 0.04 : 0.03 + rareCount * 0.02;
+	const rareRaw = Math.min(0.95, 0.28 + cnt * 0.16 + rareCount * 0.18);
+	const rare = Math.max(0, Math.min(1 - puyuan, rareRaw));
+	const common = Math.max(0, 1 - puyuan - rare);
+	return { puyuan, rare, common };
+}
+
 /** 铁匠铺锻造：投入 1–3 张私人牌堆牌 + 碎银，生成新牌（材料越多/越稀有，出高级牌/蒲元神兵概率越高） */
 export function forgeCards(run, cell, cardUids) {
 	const data = ensureBlacksmithData(run, cell);
@@ -324,9 +336,7 @@ export function forgeCards(run, cell, cardUids) {
 	const cost = calcPrice(baseCost, run);
 	if (run.silver < cost) return { ok: false, msg: `碎银不足（需要 ${cost}）` };
 
-	const rareCount = materials.filter(c => isRareCard(c.name)).length;
-	const rareChance = Math.min(0.95, 0.28 + materials.length * 0.16 + rareCount * 0.18);
-	const puyuanChance = materials.length === 3 ? 0.12 + rareCount * 0.08 : 0.03;
+	const { puyuan: puyuanChance, rare: rareChance } = previewForgeChances(materials);
 
 	changeSilver(run, -cost, "铁匠铺锻造");
 	for (const m of materials) removeCardFromDeck(run, m.uid);

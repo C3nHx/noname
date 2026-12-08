@@ -18,6 +18,16 @@ function qIdx(player) {
 	return snap(player).qualityIndex || 0;
 }
 
+/** 叠加百分比概率换算触发次数（每满 100% 必 +1，余数按概率再 +1；防止多件高档词条叠加超 100% 被截断浪费） */
+function rollStackedProbCount(totalPct, maxCount = 3) {
+	const p = Math.max(0, Number(totalPct) || 0);
+	if (p <= 0) return 0;
+	const base = Math.floor(p / 100);
+	const rem = p % 100;
+	const extra = rem > 0 && Math.random() * 100 < rem ? 1 : 0;
+	return Math.min(maxCount, base + extra);
+}
+
 /** 按当前精确概率掷骰判定将灵技能是否触发 */
 function rollSp(player, key = "sk1") {
 	const p = snap(player).probs?.[key] ?? 50;
@@ -438,21 +448,25 @@ export const spiritSkills = {
 				trigger.num = Math.max(1, trigger.num - af.big_dmg_reduce);
 				game.log(player, `装备词条【坚韧】生效，此伤害 -${af.big_dmg_reduce}`);
 			} else if (tn === "phaseZhunbeiBegin") {
-				if (Math.random() * 100 < Math.min(100, af.turn_start_draw)) {
+				const n = rollStackedProbCount(af.turn_start_draw, 3);
+				if (n > 0) {
 					logSp(player, "fh_equip_affixes");
-					await player.draw(1);
+					await player.draw(n);
 				}
 			} else if (tn === "phaseJieshuBegin") {
-				if (Math.random() * 100 < Math.min(100, af.turn_end_draw)) {
+				const n = rollStackedProbCount(af.turn_end_draw, 3);
+				if (n > 0) {
 					logSp(player, "fh_equip_affixes");
-					await player.draw(1);
+					await player.draw(n);
 				}
 			} else if (tn === "recoverBegin") {
-				// 命中概率后再消耗每回合次数，避免未触发白白吞掉机会
-				if (Math.random() * 100 < Math.min(100, af.heal_bonus)) {
+				// 命中概率后再消耗每回合次数，避免未触发白白吞掉机会；叠加超 100% 时自动转化为额外回复量
+				const n = rollStackedProbCount(af.heal_bonus, 3);
+				if (n > 0) {
 					incTurnCnt(player, "af_heal");
 					logSp(player, "fh_equip_affixes");
-					trigger.num += 1;
+					trigger.num += n;
+					game.log(player, `装备词条【回血增效】生效，本次回复 +${n}`);
 				}
 			}
 		},

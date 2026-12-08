@@ -1,7 +1,7 @@
 // 全部牌局内道具技能：22 主动 + 95 被动（牌局内部分）+ 14 战前消耗丹药 Buff
 // 严格遵循 Async Content、Player 对象参数、乐舞套概率加成与本体技能优先复用
 import { lib, game, ui, get, _status } from "noname";
-import { getActiveSetSkillCount, pickOne, randInt, resolveSkillId, rollProb } from "../core/helpers.js";
+import { getActiveSetSkillCount, getEffectiveProb, pickOne, randInt, resolveSkillId, rollProb } from "../core/helpers.js";
 import { getPrivatePileState, takeSpecificPrivateCard } from "./privatePile.js";
 import { claimDiscardedCards, cleanRevivedPlayerState, hasDamageNature, isLinkedDamage, reduceDamage } from "./damageUtils.js";
 import { markLimitedUsed } from "./setSkills.js";
@@ -1047,24 +1047,30 @@ export const itemSkills = {
 		filter: (_e, p) => game.hasPlayer(t => t.side !== p.side && !t._fhIsBoss),
 		async cost(event, _t, player) {
 			const rate = Math.min(100, 5 + (player.storage.fh_jlz_bonus || 0));
+			const effRate = getEffectiveProb(curRun(), rate);
+			const yuewuBonus = getEffectiveProb(curRun(), 0);
+			const rateText = yuewuBonus > 0 ? `实际概率 ${effRate}%（基础 ${rate}% + 乐舞 +${yuewuBonus}%）` : `当前概率 ${effRate}%`;
 			event.result = await player
 				.chooseTarget({
-					prompt: `【军令状】选择一名敌方非首领角色劝降（基础概率 ${rate}%，失败流失 1 体力且概率 +5%）`,
+					prompt: `【军令状】选择一名敌方非首领角色劝降（${rateText}，失败流失 1 体力且基础概率 +5%）`,
 					filterTarget: (_c, p, t) => t.side !== p.side && !t._fhIsBoss,
 				})
 				.forResult();
 		},
 		async content(event, _t, player) {
 			const rate = 5 + (player.storage.fh_jlz_bonus || 0);
+			const effRate = getEffectiveProb(curRun(), rate);
 			const target = event.targets[0];
 			if (target?.isAlive() && prob(rate)) {
 				target.side = player.side;
 				target.identity = "zhong";
 				target.setIdentity("降");
-				game.log(player, "【军令状】成功劝降", target, "！");
+				game.log(player, `发动【军令状】（${effRate}%）成功劝降`, target, "！");
 				if (typeof game.checkResult === "function") game.checkResult();
 			} else {
 				player.storage.fh_jlz_bonus = (player.storage.fh_jlz_bonus || 0) + 5;
+				const nextEff = getEffectiveProb(curRun(), 5 + player.storage.fh_jlz_bonus);
+				game.log(player, `发动【军令状】（${effRate}%）劝降失败，失去 1 点体力（下次概率 ${nextEff}%）`);
 				await player.loseHp(1);
 			}
 		},
@@ -1408,13 +1414,18 @@ export const itemSkills = {
 		trigger: { global: ["loseAfter", "judgeEnd"] },
 		filter(event, player, name) {
 			if (event.player === player) return false;
-			if (name === "judgeEnd") return event.result?.card && get.suit(event.result.card) === "spade" && get.position(event.result.card, true) === "o";
+			if (name === "judgeEnd") {
+				const pos = event.result?.card ? get.position(event.result.card, true) : "";
+				return event.result?.card && get.suit(event.result.card) === "spade" && (pos === "o" || pos === "d");
+			}
 			return event.type === "discard" && event.cards?.some(c => get.suit(c) === "spade");
 		},
 		async content(event, trigger, player) {
-			if (!prob(50)) return;
-			const cards = event.triggername === "judgeEnd" ? [trigger.result.card] : trigger.cards.filter(c => get.suit(c) === "spade");
-			const live = claimDiscardedCards(cards, { allowOrdering: event.triggername === "judgeEnd" });
+			const rawSpades = event.triggername === "judgeEnd" ? [trigger.result.card] : trigger.cards.filter(c => get.suit(c) === "spade");
+			// 逐张独立按 50%（+乐舞加成）判定，避免多张黑桃同弃时方差过大（全拿或全空）
+			const hitCards = rawSpades.filter(() => prob(50));
+			if (!hitCards.length) return;
+			const live = claimDiscardedCards(hitCards, { allowOrdering: event.triggername === "judgeEnd" });
 			if (live.length) {
 				player.logSkill("fh_pas_zitie");
 				await player.gain({ cards: live, animate: "gain2" });

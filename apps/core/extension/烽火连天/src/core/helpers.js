@@ -459,22 +459,36 @@ export function getAvailableItemPool(run, { type = null, quality = null, minQual
 	});
 }
 
+/** 计算当前道具池内各品质的实际抽取权重（两阶段品质抽样，避免品类数量多寡二次稀释稀有/传说概率） */
+export function calcPoolQualityWeights(run, pool, highTier = false) {
+	const buckets = { 普通: [], 稀有: [], 传说: [] };
+	for (const it of pool || []) {
+		const q = buckets[it?.quality] ? it.quality : "普通";
+		buckets[q].push(it);
+	}
+	const luck = ((run?.canbao || 0) * 0.22 + (highTier ? 28 : 0)) / 100;
+	const entries = [];
+	for (const q of ["普通", "稀有", "传说"]) {
+		if (!buckets[q].length) continue;
+		let w = QUALITY_META[q]?.weight || 30;
+		if (q === "传说") w *= 1 + luck * 2.2;
+		else if (q === "稀有") w *= 1 + luck * 1.1;
+		entries.push({ quality: q, weight: w, items: buckets[q] });
+	}
+	return entries;
+}
+
 function drawWeightedFromPool(run, pool, highTier = false) {
 	if (!pool.length) return null;
-	const luck = ((run.canbao || 0) * 0.22 + (highTier ? 28 : 0)) / 100;
-	const weighted = pool.map(it => {
-		let w = QUALITY_META[it.quality]?.weight || 30;
-		if (it.quality === "传说") w *= 1 + luck * 2.2;
-		else if (it.quality === "稀有") w *= 1 + luck * 1.1;
-		return { it, w };
-	});
-	const total = weighted.reduce((s, x) => s + x.w, 0);
+	const entries = calcPoolQualityWeights(run, pool, highTier);
+	if (!entries.length) return pickOne(pool);
+	const total = entries.reduce((s, x) => s + x.weight, 0);
 	let r = Math.random() * total;
-	for (const x of weighted) {
-		r -= x.w;
-		if (r <= 0) return x.it;
+	for (const x of entries) {
+		r -= x.weight;
+		if (r <= 0) return pickOne(x.items);
 	}
-	return weighted[weighted.length - 1].it;
+	return pickOne(entries[entries.length - 1].items);
 }
 
 /**

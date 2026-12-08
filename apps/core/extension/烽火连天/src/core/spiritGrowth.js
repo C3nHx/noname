@@ -1,6 +1,6 @@
 // 将灵养成与家园锻造核心逻辑：升级/进化/升阶(SA·SS·SSA)/转生/五维属性加点/锻造/分解/洗练/战斗快照/结算发奖
 import { SPIRIT_ATTR_DEFS, SPIRIT_ATTR_PRESETS, SPIRIT_GRADE_META, SPIRIT_MAP, SPIRIT_QUALITY_MAP, SPIRIT_QUALITY_TIERS, SPIRIT_STAGE_META, SPIRITS } from "../data/spirits.js";
-import { EQUIP_AFFIX_POOL, EQUIP_QUALITY_META, EQUIP_QUALITY_RANK, EQUIP_SLOT_MAP, FORGE_CRIT_THRESHOLD, FORGE_FURNACES, SPIRIT_EQUIP_MAP, SPIRIT_EQUIP_TEMPLATES } from "../data/spiritEquips.js";
+import { EQUIP_AFFIX_MAP, EQUIP_AFFIX_POOL, EQUIP_QUALITY_META, EQUIP_QUALITY_RANK, EQUIP_SLOT_MAP, FORGE_CRIT_THRESHOLD, FORGE_FURNACES, SPIRIT_EQUIP_MAP, SPIRIT_EQUIP_TEMPLATES } from "../data/spiritEquips.js";
 import { pickOne, uid } from "./helpers.js";
 import { createDefaultGrowth, getExtConfig, loadMeta, saveMeta } from "./storage.js";
 
@@ -26,6 +26,17 @@ export function ensureGrowth(meta) {
 	}
 	if (!meta.growth.spirits || typeof meta.growth.spirits !== "object") meta.growth.spirits = {};
 	if (!Array.isArray(meta.growth.equipBag)) meta.growth.equipBag = [];
+	// 将旧存档已洗出的装备词条数值同步对齐至最新 EQUIP_AFFIX_MAP 数值表，防止残留旧版绝版超模数值
+	for (const eq of meta.growth.equipBag) {
+		if (!Array.isArray(eq?.affixes)) continue;
+		for (const af of eq.affixes) {
+			const def = af?.id ? EQUIP_AFFIX_MAP[af.id] : null;
+			const expected = def?.values?.[af.tier];
+			if (typeof expected === "number" && af.value !== expected) {
+				af.value = expected;
+			}
+		}
+	}
 	if (meta.growth.enableGrowthInBattle === undefined) meta.growth.enableGrowthInBattle = true;
 	if (meta.growth.adaptiveScale === undefined) meta.growth.adaptiveScale = true;
 	return meta.growth;
@@ -200,22 +211,29 @@ export function getSpentAttrPoints(state) {
 
 /**
  * 计算将灵某技能（sk1 / sk1b / sk2）在当前等级、品质、阶数与词条加成下的精确触发概率（0-100，保留 1 位小数）
+ * - 最高可进化品质段（cap === maxLevel）直接平滑插值至 BWIKI 满级概率 probs.max，消除 A/B/C/D 级满级前 1 级虚高→满级暴跌问题
+ * - 其余品质段按完整品质段跨度（25 级）线性递增，严格对齐十周年原版每级增幅
  */
 export function getSpiritSkillProb(spiritDef, blockKey, state, extraProbBonus = 0) {
 	const block = spiritDef?.[blockKey];
 	if (!block) return 0;
 	if (spiritDef.grade === "E") return 100;
-	const lv = Math.max(1, Math.min(spiritDef.maxLevel || 100, state?.level || 1));
+	const maxLv = Math.max(1, spiritDef.maxLevel || 100);
+	const lv = Math.max(1, Math.min(maxLv, state?.level || 1));
 	const qKey = state?.quality || "common";
 	const qTier = SPIRIT_QUALITY_MAP[qKey] || SPIRIT_QUALITY_TIERS[0];
 	const range = block.probs?.[qKey] || [40, 60];
+	const cap = getQualityLevelCap(spiritDef, qKey);
 	let base;
-	if (lv >= spiritDef.maxLevel) {
+	if (lv >= maxLv) {
 		base = block.probs?.max ?? range[1];
-	} else {
-		const cap = getQualityLevelCap(spiritDef, qKey);
+	} else if (cap === maxLv && block.probs?.max !== undefined) {
 		const span = Math.max(1, cap - qTier.minLv);
 		const t = Math.max(0, Math.min(1, (lv - qTier.minLv) / span));
+		base = range[0] + (block.probs.max - range[0]) * t;
+	} else {
+		const fullSpan = Math.max(1, qTier.maxLv - qTier.minLv + 1);
+		const t = Math.max(0, Math.min(1, (lv - qTier.minLv) / fullSpan));
 		base = range[0] + (range[1] - range[0]) * t;
 	}
 	// 高阶突破概率加成：SS +3%，SSA +6%

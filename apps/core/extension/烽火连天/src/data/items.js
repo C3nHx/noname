@@ -96,7 +96,7 @@ export const ITEMS = [
 	{ id: "mata_feiyan", name: "马踏飞燕", type: "被动", quality: "普通", set: "xiongqi", price: 95, hasProb: false, effect: "每次击败首领后，可以删除牌堆中的一个坐骑牌，获得一件随机的道具。", desc: "燕子，你要开心，要幸福", obtain: "首领敌人，宝物商人，事件效果" },
 	{ id: "mangyachang_maozi", name: "忙牙长的帽子", type: "被动", quality: "普通", set: "nanman", price: 95, hasProb: false, effect: "牌局内 锁定技，出牌阶段开始时，你失去体力值直到仅剩1点，然后回合结束时回复以此法失去的体力值。", desc: "我这顶灰太狼头帽还不错吧?", obtain: "首领敌人，宝物商人，事件效果" },
 	{ id: "menghuo_bingfashu", name: "孟获的兵法书", type: "被动", quality: "普通", set: "nanman", price: 95, hasProb: false, effect: "牌局内获得技能“再起”。", desc: "这种东西你也看？不如找个厂上班。", obtain: "首领敌人，宝物商人，事件效果" },
-	{ id: "mizhu_zhangben", name: "糜竺的账本", type: "被动", quality: "普通", set: null, price: 95, hasProb: true, effect: "商人处道具价格降低20%，且购买道具后可以刷新栏位，每个商人处至多刷新5个道具。", desc: "每一次交易都记录在册", obtain: "首领敌人，宝物商人，事件效果" },
+	{ id: "mizhu_zhangben", name: "糜竺的账本", type: "被动", quality: "普通", set: null, price: 95, hasProb: false, effect: "商人处道具价格降低20%，且购买道具后可以刷新栏位，每个商人处至多刷新5个道具。", desc: "每一次交易都记录在册", obtain: "首领敌人，宝物商人，事件效果" },
 	{ id: "mingjiang_zhongjiejian", name: "名将终结箭", type: "被动", quality: "普通", set: "taoyuan", price: 95, hasProb: false, effect: "牌局内获得技能“暗箭”。", desc: "你闪开，我的箭从不偷袭无名之辈。", obtain: "首领敌人，宝物商人，事件效果" },
 	{ id: "muniuliuma_item", name: "木牛流马", type: "被动", quality: "普通", set: "faming", price: 95, hasProb: false, effect: "每次遭遇宝物商人后，你可以将你身上一件被动道具变成随机的另外一件。", desc: "这个道具的简称莫非是牛马?", obtain: "首领敌人，宝物商人.事件效果" },
 	{ id: "puyuan_duanchui", name: "蒲元的锻锤", type: "被动", quality: "普通", set: null, price: 95, hasProb: false, effect: "铁匠铺增加一次免费删除牌次数", desc: "大锤八十。小锤四十", obtain: "首领敌人，宝物商人，事件效果" },

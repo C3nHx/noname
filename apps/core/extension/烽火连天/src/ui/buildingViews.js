@@ -7,7 +7,7 @@ import { REALM_MAP } from "../data/realms.js";
 import { SPIRIT_MAP } from "../data/spirits.js";
 import { collectFloorDisplayedItemIds, getCardDisplayName, getCharInfo, getEligibleGeneralPool, isEquipCard, isMountCard, isTrickCard, makeDeckCard, pickOne, pickWeightedItem, randInt, rollCardChoices, rollCardTuple, sampleUnique } from "../core/helpers.js";
 import { addCardToDeck, addDeputy, addGeneral, addLog, addMaxLife, changeAlignment, changeSilver, consumeOne, grantItem, grantRandomPill, healLife, loseLife, pushPrompt, removeCardFromDeck, removeGeneral, rollJiuweihu } from "../core/runState.js";
-import { blacksmithDeleteCard, buyShopCard, buyShopItem, buyShopPickToken, departShop, ensureBlacksmithData, ensureCardShopData, ensureItemShopData, ensureRecruitData, ensureTreasureData, forgeCards, persuadeGeneral, pickTreasureItem, recruitByPickToken, recruitBySilver } from "../core/shop.js";
+import { blacksmithDeleteCard, buyShopCard, buyShopItem, buyShopPickToken, departShop, ensureBlacksmithData, ensureCardShopData, ensureItemShopData, ensureRecruitData, ensureTreasureData, forgeCards, persuadeGeneral, pickTreasureItem, previewForgeChances, recruitByPickToken, recruitBySilver } from "../core/shop.js";
 import { revealAllFog } from "../core/mapGen.js";
 import { recordStat } from "../core/achievements.js";
 import { getPickTokenCount, isSandboxGrowth } from "../core/spiritGrowth.js";
@@ -565,9 +565,12 @@ export function openBlacksmithModal(run, cell, { onRefresh, onStartBattle }) {
 
 		if (mode === "forge") {
 			const cost = selected.size ? calcPrice([0, 30, 50, 75][selected.size], run) : 0;
+			const selCards = [...selected].map(id => run.deck.find(c => c.uid === id)).filter(Boolean);
+			const fc = previewForgeChances(selCards);
+			const chanceHint = selected.size ? `当前预计概率：蒲元神兵 ${Math.round(fc.puyuan * 100)}% · 高级/逐鹿 ${Math.round(fc.rare * 100)}% · 常规 ${Math.round(fc.common * 100)}%` : "选择 1–3 张材料牌锻造成 1 张新牌（已选 0/3）。材料越多/越稀有，出高级牌或蒲元神兵概率越高！";
 			wrap.appendChild(
 				el("div", { class: "fh-side-card fh-row-between", style: { marginBottom: "10px" } }, [
-					el("div", { class: "fh-muted", text: `选择 1–3 张材料牌锻造成 1 张新牌（已选 ${selected.size}/3）。材料越多/越稀有，出高级牌或蒲元神兵概率越高！` }),
+					el("div", { class: "fh-muted", text: chanceHint }),
 					el("button", {
 						class: "fh-btn primary",
 						text: selected.size ? `锻造 (${cost} 碎银)` : "选择材料",

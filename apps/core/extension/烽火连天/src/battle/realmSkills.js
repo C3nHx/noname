@@ -722,11 +722,14 @@ export const realmSkills = {
 		usable: 3,
 		trigger: { player: "damageBegin4" },
 		filter: (e, p) => e.source && e.source !== p && e.source.isAlive() && e.num > 0,
-		async content(_e, trigger) {
+		async content(_e, trigger, player) {
 			if (trigger.source.isAlive() && trigger.source.countCards("he") > 0) {
 				await trigger.source.chooseToDiscard({ position: "he", forced: true });
 			}
-			if (trigger.num > 1 && Math.random() < 0.5) trigger.cancel();
+			if (trigger.num > 1 && Math.random() < 0.5) {
+				trigger.cancel();
+				game.log(player, "触发【楚楚】，令本次大于 1 点的伤害无效！");
+			}
 		},
 	},
 

@@ -75,10 +75,11 @@ export function openBagModal(run, { onRefresh, onTriggerBattle, onProcessPrompts
 				return;
 			}
 			const grid = el("div", { class: "fh-card-grid" });
+			const yuewuBonus = getEffectiveProb(run, 0);
 			for (const id of run.passives) {
 				const it = ITEM_MAP[id];
 				if (!it) continue;
-				const probNote = it.hasProb ? `概率受乐舞加成(+${getEffectiveProb(run, 0)}%)` : "";
+				const probNote = it.hasProb ? (yuewuBonus > 0 ? `乐舞概率 +${yuewuBonus}%` : "含概率触发") : "";
 				grid.appendChild(renderItemCard(it, { badge: probNote }));
 			}
 			wrap.appendChild(grid);
