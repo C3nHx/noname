@@ -1,0 +1,3088 @@
+/* 「烽火连天」独立样式表（全 .fh-* 命名空间，隔离无名杀全局 div{position:absolute;display:inline-block;transition:all 0.5s} 与文字模式 background-image:none!important） */
+
+:root {
+	--fh-safe-t: env(safe-area-inset-top, 0px);
+	--fh-safe-r: env(safe-area-inset-right, 0px);
+	--fh-safe-b: env(safe-area-inset-bottom, 0px);
+	--fh-safe-l: env(safe-area-inset-left, 0px);
+}
+
+/* 探索层与弹窗层激活时自动避让原生 #resource-packs-button，避免遮挡顶栏与弹窗关闭按钮 */
+html.fh-overlay-mode #resource-packs-button {
+	top: auto !important;
+	bottom: max(8px, env(safe-area-inset-bottom, 8px)) !important;
+	right: max(8px, env(safe-area-inset-right, 8px)) !important;
+	padding: 3px 10px !important;
+	font-size: 11px !important;
+	border-radius: 999px !important;
+	background: rgba(24, 19, 15, 0.88) !important;
+	color: #f3d28e !important;
+	border-color: rgba(212, 170, 96, 0.5) !important;
+	z-index: 520 !important;
+	opacity: 0.78;
+}
+
+html.fh-modal-open #resource-packs-button {
+	opacity: 0 !important;
+	pointer-events: none !important;
+}
+
+/* 特异性 (0,1,0)：严格高于 layout.css 裸标签 (0,0,1)，且位于文件最前，不覆盖后续任何 .fh-* 规则 */
+:is(.fh-root, .fh-modal-backdrop, .fh-hud, .fh-toast-box),
+:is(.fh-root, .fh-modal-backdrop, .fh-hud, .fh-toast-box) :where(*) {
+	box-sizing: border-box;
+	user-select: none;
+	-webkit-user-select: none;
+	text-shadow: none;
+	float: none;
+	transition: none;
+}
+
+:is(.fh-root, .fh-modal-backdrop, .fh-hud, .fh-toast-box) :where(div, section, header, footer, main, aside) {
+	position: static;
+	display: block;
+	width: auto;
+	height: auto;
+	margin: 0;
+	padding: 0;
+	top: auto;
+	right: auto;
+	bottom: auto;
+	left: auto;
+}
+
+:is(.fh-root, .fh-modal-backdrop, .fh-hud, .fh-toast-box) :where(span, strong, b, em, i, small) {
+	position: static;
+	display: inline;
+	width: auto;
+	height: auto;
+}
+
+:is(.fh-root, .fh-modal-backdrop, .fh-hud, .fh-toast-box) :where(h1, h2, h3, h4, p) {
+	position: static;
+	display: block;
+	margin: 0;
+	padding: 0;
+	width: auto;
+	height: auto;
+}
+
+:is(.fh-root, .fh-modal-backdrop, .fh-hud, .fh-toast-box) :where(button, input, select) {
+	position: static;
+	font-family: inherit;
+	margin: 0;
+	line-height: 1.3;
+}
+
+:is(.fh-root, .fh-modal-backdrop, .fh-hud, .fh-toast-box) :where(input, textarea) {
+	user-select: text;
+	-webkit-user-select: text;
+}
+
+:is(.fh-root, .fh-modal-backdrop, .fh-hud, .fh-toast-box) :where(img, svg) {
+	position: static;
+	display: block;
+	max-width: 100%;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	pointer-events: none;
+}
+
+.fh-root {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	z-index: 500;
+	display: flex;
+	flex-direction: column;
+	background-color: #16120f;
+	background-image: radial-gradient(ellipse at 20% 0%, rgba(196, 118, 42, 0.22), transparent 55%), radial-gradient(ellipse at 85% 90%, rgba(153, 27, 27, 0.24), transparent 55%), linear-gradient(160deg, #131110 0%, #1b1714 50%, #110f0e 100%);
+	color: #f3ead8;
+	font-family: "PingFang SC", "Microsoft YaHei", "Noto Serif SC", "Songti SC", sans-serif;
+	font-size: 14px;
+	line-height: 1.45;
+	text-align: left;
+	overflow: hidden;
+}
+
+/* 顶栏 */
+.fh-topbar {
+	position: relative;
+	flex-shrink: 0;
+	width: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px 12px;
+	padding: 10px 16px;
+	background-color: #1c1612;
+	background-image: linear-gradient(180deg, rgba(28, 22, 18, 0.96), rgba(18, 14, 11, 0.94));
+	border-bottom: 1px solid rgba(212, 170, 96, 0.35);
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+	z-index: 10;
+}
+
+.fh-top-group {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 10px;
+}
+
+.fh-banner-flag {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 14px;
+	border-radius: 8px;
+	background-color: #7c231c;
+	background-image: linear-gradient(135deg, rgba(168, 46, 36, 0.88), rgba(102, 24, 18, 0.94));
+	border: 1px solid rgba(245, 200, 115, 0.65);
+	cursor: pointer;
+	font-weight: 700;
+	letter-spacing: 0.5px;
+	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+}
+
+.fh-banner-tooltip {
+	display: none;
+	position: absolute;
+	top: calc(100% + 8px);
+	left: 0;
+	min-width: 260px;
+	padding: 12px;
+	border-radius: 10px;
+	background: rgba(20, 16, 13, 0.98);
+	border: 1px solid rgba(235, 190, 108, 0.55);
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+	font-size: 12px;
+	font-weight: 400;
+	line-height: 1.65;
+	color: #efe5d0;
+	z-index: 30;
+}
+
+.fh-banner-flag:hover .fh-banner-tooltip,
+.fh-banner-flag.open .fh-banner-tooltip {
+	display: block;
+}
+
+.fh-stat-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 5px 11px;
+	border-radius: 999px;
+	background: rgba(255, 245, 224, 0.07);
+	border: 1px solid rgba(212, 170, 96, 0.28);
+	font-size: 13px;
+	white-space: nowrap;
+}
+
+.fh-stat-pill.hp {
+	border-color: rgba(248, 113, 113, 0.45);
+	color: #fca5a5;
+}
+
+.fh-stat-pill.silver {
+	border-color: rgba(251, 191, 36, 0.45);
+	color: #fde68a;
+}
+
+.fh-align-box {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 4px 10px;
+	border-radius: 8px;
+	background: rgba(0, 0, 0, 0.3);
+	border: 1px solid rgba(212, 170, 96, 0.22);
+	font-size: 12px;
+}
+
+.fh-align-bar {
+	width: 54px;
+	height: 6px;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.12);
+	overflow: hidden;
+}
+
+.fh-align-fill.ren {
+	height: 100%;
+	background-color: #10b981;
+	background-image: linear-gradient(90deg, #10b981, #6ee7b7);
+}
+
+.fh-align-fill.can {
+	height: 100%;
+	background-color: #ef4444;
+	background-image: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+/* 按钮 */
+.fh-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 7px 14px;
+	border-radius: 8px;
+	border: 1px solid rgba(218, 178, 104, 0.48);
+	background-color: #36291e;
+	background-image: linear-gradient(180deg, rgba(66, 51, 36, 0.94), rgba(40, 30, 21, 0.96));
+	color: #f6ecd7;
+	font-size: 13px;
+	font-weight: 600;
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		transform 0.12s ease,
+		border-color 0.15s ease,
+		filter 0.15s ease;
+}
+
+.fh-btn:hover:not(:disabled) {
+	border-color: #f5cd78;
+	filter: brightness(1.12);
+	transform: translateY(-1px);
+}
+
+.fh-btn:active:not(:disabled) {
+	transform: translateY(0);
+}
+
+.fh-btn:disabled {
+	opacity: 0.42;
+	cursor: not-allowed;
+}
+
+.fh-btn.primary {
+	background-color: #9a5219;
+	background-image: linear-gradient(180deg, #b86c25, #7d3e11);
+	border-color: #f5c96e;
+	color: #fff7e6;
+}
+
+.fh-btn.danger {
+	background-color: #821d1d;
+	background-image: linear-gradient(180deg, #9f2525, #671515);
+	border-color: #f87171;
+	color: #fff1f1;
+}
+
+.fh-btn.success {
+	background-color: #166548;
+	background-image: linear-gradient(180deg, #1d7a57, #114e37);
+	border-color: #6ee7b7;
+	color: #ecfdf5;
+}
+
+.fh-btn.ghost {
+	background: rgba(255, 255, 255, 0.06);
+	border-color: rgba(255, 255, 255, 0.2);
+}
+
+.fh-btn.sm {
+	padding: 4px 10px;
+	font-size: 12px;
+}
+
+/* 主体布局（地图视图） */
+.fh-main {
+	flex: 1;
+	display: flex;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.fh-map-stage {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	padding: 14px;
+	overflow: auto;
+	position: relative;
+}
+
+.fh-realm-subtitle {
+	margin-bottom: 10px;
+	padding: 5px 14px;
+	border-radius: 999px;
+	background: rgba(0, 0, 0, 0.42);
+	border: 1px solid rgba(212, 170, 96, 0.28);
+	font-size: 12px;
+	color: #d8c8aa;
+	text-align: center;
+}
+
+.fh-grid {
+	display: grid;
+	gap: 8px;
+	padding: 14px;
+	border-radius: 14px;
+	background: rgba(14, 11, 9, 0.72);
+	border: 1px solid rgba(212, 170, 96, 0.34);
+	box-shadow:
+		0 18px 48px rgba(0, 0, 0, 0.65),
+		inset 0 0 40px rgba(0, 0, 0, 0.55);
+}
+
+.fh-cell {
+	position: relative;
+	width: clamp(58px, 8.2vw, 84px);
+	height: clamp(58px, 8.2vw, 84px);
+	border-radius: 10px;
+	border: 1px solid rgba(212, 170, 96, 0.24);
+	background-color: #26201a;
+	background-image: linear-gradient(145deg, rgba(46, 38, 30, 0.9), rgba(29, 24, 19, 0.95));
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 2px;
+	cursor: default;
+	transition:
+		transform 0.14s ease,
+		box-shadow 0.15s ease,
+		border-color 0.15s ease;
+	overflow: hidden;
+}
+
+.fh-cell.fog {
+	background-color: #161411;
+	background-image: linear-gradient(145deg, #1b1815, #12100e);
+	border-color: rgba(255, 255, 255, 0.08);
+	color: rgba(255, 255, 255, 0.22);
+}
+
+.fh-cell.wall {
+	background-color: #24201d;
+	background-image: repeating-linear-gradient(45deg, #1f1c19, #1f1c19 6px, #292521 6px, #292521 12px);
+	border-color: rgba(120, 113, 108, 0.35);
+	opacity: 0.72;
+}
+
+.fh-cell.roadblock {
+	background-color: #4d321c;
+	background-image: linear-gradient(145deg, rgba(92, 62, 34, 0.92), rgba(56, 36, 19, 0.96));
+	border-color: rgba(217, 152, 74, 0.65);
+}
+
+.fh-cell.reachable {
+	cursor: pointer;
+	border-color: rgba(246, 204, 116, 0.72);
+	box-shadow: 0 0 12px rgba(245, 196, 95, 0.22);
+}
+
+.fh-cell.reachable:hover {
+	transform: scale(1.06);
+	border-color: #ffe299;
+	box-shadow: 0 0 18px rgba(251, 191, 36, 0.45);
+	z-index: 2;
+}
+
+.fh-cell.player {
+	border: 2px solid #fbbf24;
+	box-shadow:
+		0 0 18px rgba(251, 191, 36, 0.65),
+		inset 0 0 12px rgba(251, 191, 36, 0.28);
+}
+
+.fh-cell.boss:not(.cleared) {
+	background-color: #6b1414;
+	background-image: linear-gradient(145deg, rgba(145, 26, 26, 0.92), rgba(78, 12, 12, 0.96));
+	border-color: #f87171;
+	box-shadow: 0 0 16px rgba(239, 68, 68, 0.42);
+}
+
+.fh-cell.elite:not(.cleared) {
+	background-color: #5c2210;
+	background-image: linear-gradient(145deg, rgba(115, 42, 18, 0.9), rgba(66, 22, 10, 0.95));
+	border-color: #fb923c;
+}
+
+.fh-cell.building:not(.cleared) {
+	background-color: #1c353f;
+	background-image: linear-gradient(145deg, rgba(34, 62, 72, 0.9), rgba(20, 38, 46, 0.95));
+	border-color: #67c5e8;
+}
+
+.fh-cell.treasure:not(.cleared) {
+	background-color: #4d3810;
+	background-image: linear-gradient(145deg, rgba(96, 72, 20, 0.94), rgba(56, 40, 10, 0.96));
+	border-color: #fbbf24;
+}
+
+.fh-cell.event:not(.cleared) {
+	background-color: #3a1f52;
+	background-image: linear-gradient(145deg, rgba(72, 42, 98, 0.92), rgba(42, 22, 60, 0.96));
+	border-color: #c084fc;
+}
+
+.fh-cell.cleared {
+	opacity: 0.62;
+	background: rgba(28, 24, 20, 0.7);
+}
+
+.fh-cell-icon {
+	font-size: 20px;
+	line-height: 1;
+}
+
+.fh-cell-label {
+	font-size: 11px;
+	font-weight: 600;
+	color: #f4ebd8;
+	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+.fh-cell-badge {
+	position: absolute;
+	top: 3px;
+	right: 3px;
+	padding: 1px 4px;
+	border-radius: 4px;
+	font-size: 9px;
+	font-weight: 700;
+	background: rgba(251, 191, 36, 0.9);
+	color: #1c1208;
+}
+
+.fh-cell-player-pin {
+	position: absolute;
+	top: 2px;
+	left: 2px;
+	padding: 0 4px;
+	border-radius: 4px;
+	font-size: 9px;
+	line-height: 1.35;
+	font-weight: 700;
+	background-color: #fbbf24;
+	color: #1c140c;
+}
+
+/* 右侧信息栏 */
+.fh-sidebar {
+	width: 280px;
+	flex-shrink: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 12px;
+	background: rgba(18, 14, 11, 0.88);
+	border-left: 1px solid rgba(212, 170, 96, 0.25);
+	overflow-y: auto;
+}
+
+.fh-side-card {
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: rgba(255, 245, 224, 0.04);
+	border: 1px solid rgba(212, 170, 96, 0.2);
+}
+
+.fh-side-title {
+	font-size: 12px;
+	font-weight: 700;
+	color: #e8c274;
+	margin-bottom: 6px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.fh-log-list {
+	max-height: 170px;
+	overflow-y: auto;
+	font-size: 11px;
+	line-height: 1.55;
+	color: #cfc1a8;
+}
+
+.fh-log-list div {
+	padding: 2px 0;
+	border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+}
+
+/* 大厅 / 开局向导 */
+.fh-lobby {
+	flex: 1;
+	overflow-y: auto;
+	padding: 24px 20px 36px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 18px;
+}
+
+.fh-hero {
+	text-align: center;
+	max-width: 760px;
+}
+
+.fh-hero h1 {
+	margin: 0;
+	font-size: clamp(28px, 4.5vw, 44px);
+	font-weight: 800;
+	letter-spacing: 6px;
+	color: #f6cf78;
+	background-image: linear-gradient(180deg, #fff1c2 0%, #e6a947 55%, #b5651d 100%);
+	-webkit-background-clip: text;
+	background-clip: text;
+	-webkit-text-fill-color: transparent;
+	text-shadow: 0 4px 20px rgba(230, 145, 45, 0.25);
+}
+
+/* 轻量文字模式会全局设置 background-image: none !important，需恢复标题实色避免隐形 */
+html[data-resource-mode="text"] .fh-hero h1 {
+	-webkit-background-clip: border-box;
+	background-clip: border-box;
+	-webkit-text-fill-color: #f7d58b;
+	color: #f7d58b !important;
+}
+
+.fh-hero p {
+	margin: 8px 0 0;
+	font-size: 13px;
+	color: #cbbba0;
+	line-height: 1.6;
+}
+
+.fh-section {
+	width: 100%;
+	max-width: 1020px;
+	padding: 16px 18px;
+	border-radius: 14px;
+	background: rgba(24, 19, 15, 0.82);
+	border: 1px solid rgba(212, 170, 96, 0.3);
+}
+
+.fh-section h2 {
+	margin: 0 0 12px;
+	font-size: 16px;
+	color: #f3ce7f;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.fh-card-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+	gap: 10px;
+	width: 100%;
+	min-width: 0;
+}
+
+.fh-prep-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: 100%;
+	min-width: 0;
+}
+
+.fh-prep-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+	gap: 8px;
+	width: 100%;
+	min-width: 0;
+}
+
+.fh-prep-grid > .fh-side-card,
+.fh-prep-stack > .fh-side-card {
+	width: 100%;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.fh-card-grid.wide {
+	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+
+.fh-card-grid.tight {
+	grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+}
+
+.fh-pick-card {
+	position: relative;
+	padding: 11px 12px;
+	border-radius: 10px;
+	border: 1px solid rgba(212, 170, 96, 0.28);
+	background: rgba(255, 245, 224, 0.045);
+	cursor: pointer;
+	transition:
+		border-color 0.15s ease,
+		transform 0.12s ease,
+		background 0.15s ease;
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+}
+
+.fh-pick-card:hover {
+	border-color: rgba(246, 204, 116, 0.72);
+	transform: translateY(-2px);
+	background: rgba(255, 245, 224, 0.08);
+}
+
+.fh-pick-card.selected {
+	border: 2px solid #fbbf24;
+	background: rgba(245, 180, 62, 0.14);
+	box-shadow: 0 0 14px rgba(245, 180, 62, 0.28);
+}
+
+.fh-pick-card.locked,
+.fh-pick-card.sold {
+	opacity: 0.45;
+	cursor: not-allowed;
+	transform: none;
+}
+
+/* 武将头像 */
+.fh-avatar-wrap {
+	width: 48px;
+	height: 48px;
+	border-radius: 8px;
+	overflow: hidden;
+	flex-shrink: 0;
+	border: 1px solid rgba(212, 170, 96, 0.45);
+	background-color: #2f241b;
+	background-image: linear-gradient(135deg, #3c2f23, #1e1712);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-weight: 700;
+	font-size: 16px;
+	color: #f3ce7f;
+	position: relative;
+}
+
+.fh-avatar-wrap.lg {
+	width: 64px;
+	height: 64px;
+	font-size: 20px;
+}
+
+.fh-avatar-wrap img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: top center;
+	display: block;
+}
+
+/* 牌堆小卡 */
+.fh-playcard {
+	padding: 8px 10px;
+	border-radius: 8px;
+	border: 1px solid rgba(212, 170, 96, 0.34);
+	background-color: #26201a;
+	background-image: linear-gradient(160deg, #2d261f, #1d1814);
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-size: 12px;
+	cursor: pointer;
+	transition:
+		transform 0.1s ease,
+		border-color 0.14s ease;
+}
+
+.fh-playcard:hover {
+	border-color: #f5cd78;
+	transform: translateY(-1px);
+}
+
+.fh-playcard.selected {
+	border: 2px solid #fbbf24;
+	background: rgba(251, 191, 36, 0.18);
+}
+
+.fh-playcard.rare {
+	border-color: rgba(88, 180, 255, 0.55);
+}
+
+.fh-tag {
+	display: inline-block;
+	padding: 1px 6px;
+	border-radius: 4px;
+	font-size: 10px;
+	font-weight: 700;
+	border: 1px solid currentColor;
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+
+/* 模态框 */
+.fh-modal-backdrop {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	z-index: 600;
+	background-color: rgba(6, 5, 4, 0.78);
+	backdrop-filter: blur(4px);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 16px;
+	font-family: "PingFang SC", "Microsoft YaHei", "Noto Serif SC", "Songti SC", sans-serif;
+	font-size: 14px;
+	line-height: 1.45;
+	text-align: left;
+}
+
+.fh-modal {
+	position: relative;
+	width: 100%;
+	max-width: 960px;
+	max-height: 90%;
+	display: flex;
+	flex-direction: column;
+	border-radius: 14px;
+	background-color: #1c1713;
+	background-image: linear-gradient(180deg, #221c17, #16120f);
+	border: 1px solid rgba(235, 190, 108, 0.52);
+	box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8);
+	color: #f3ead8;
+	overflow: hidden;
+}
+
+.fh-modal.narrow {
+	max-width: 540px;
+}
+
+.fh-modal-header {
+	padding: 13px 18px;
+	border-bottom: 1px solid rgba(212, 170, 96, 0.28);
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	background: rgba(0, 0, 0, 0.25);
+}
+
+.fh-modal-header h3 {
+	margin: 0;
+	font-size: 16px;
+	color: #f7d58b;
+}
+
+.fh-modal-body {
+	padding: 16px 18px;
+	overflow-y: auto;
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.fh-modal-footer {
+	padding: 11px 18px;
+	border-top: 1px solid rgba(212, 170, 96, 0.24);
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+	background: rgba(0, 0, 0, 0.22);
+}
+
+/* 选项卡 */
+.fh-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.fh-tab {
+	padding: 5px 12px;
+	border-radius: 999px;
+	font-size: 12px;
+	cursor: pointer;
+	background: rgba(255, 255, 255, 0.06);
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	color: #d9cbb2;
+}
+
+.fh-tab.active {
+	background: rgba(230, 165, 62, 0.24);
+	border-color: #fbbf24;
+	color: #fff3d1;
+	font-weight: 700;
+}
+
+/* Toast 提示（底部居中，不遮挡顶栏与弹窗标题） */
+.fh-toast-box {
+	position: fixed;
+	bottom: max(14px, env(safe-area-inset-bottom, 14px));
+	left: 50%;
+	transform: translateX(-50%);
+	max-width: 92vw;
+	z-index: 700;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 6px;
+	pointer-events: none;
+	font-family: "PingFang SC", "Microsoft YaHei", "Noto Serif SC", "Songti SC", sans-serif;
+	color: #f3ead8;
+}
+
+.fh-toast {
+	padding: 6px 14px;
+	border-radius: 999px;
+	background-color: rgba(22, 17, 13, 0.96);
+	border: 1px solid #f5c96e;
+	color: #fff3d1;
+	font-size: 12px;
+	font-weight: 600;
+	text-align: center;
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+}
+
+/* 战斗内 HUD：桌面宽屏默认左上展开；手机横屏与多人局默认折叠为单行智能避让胶囊（挂载于 html 避免 body transform 错位） */
+.fh-hud {
+	position: fixed;
+	top: calc(46px + env(safe-area-inset-top, 0px));
+	left: max(10px, env(safe-area-inset-left, 10px));
+	max-width: min(41vw, 520px);
+	z-index: 120;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px 5px;
+	pointer-events: auto;
+	font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.fh-hud-drawer {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px 5px;
+}
+
+.fh-hud-pill {
+	display: none;
+	align-items: center;
+	gap: 4px;
+	height: 24px;
+	padding: 0 9px;
+	border-radius: 999px;
+	background: rgba(20, 14, 10, 0.9);
+	border: 1px solid rgba(245, 200, 115, 0.68);
+	color: #fdecc8;
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	box-shadow: 0 3px 12px rgba(0, 0, 0, 0.6);
+	backdrop-filter: blur(4px);
+	touch-action: none;
+}
+
+.fh-hud-pill.warn {
+	border-color: #f87171;
+	background: rgba(127, 29, 29, 0.94);
+	color: #fee2e2;
+}
+
+.fh-hud-pill-dot {
+	font-size: 10px;
+	line-height: 1;
+}
+
+.fh-hud-pill-arrow {
+	font-size: 10px;
+	color: #f5c96e;
+	margin-left: 1px;
+}
+
+.fh-hud-pill-chord {
+	padding: 1px 4px;
+	border-radius: 999px;
+	background: rgba(109, 40, 217, 0.92);
+	border: 1px solid #d8b4fe;
+	color: #f5f3ff;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 1.1;
+}
+
+/* 紧凑胶囊模式（手机横屏 / 窄屏 / 5人及以上多人局） */
+.fh-hud.is-compact {
+	display: inline-flex;
+	flex-wrap: nowrap;
+	right: auto !important;
+	bottom: auto !important;
+	width: auto !important;
+	max-width: none !important;
+	padding: 0;
+	gap: 0;
+}
+
+.fh-hud.is-compact .fh-hud-pill {
+	display: inline-flex;
+}
+
+.fh-hud.is-compact.is-dragging .fh-hud-pill {
+	border-color: #fde047;
+	box-shadow:
+		0 0 0 2px rgba(250, 204, 21, 0.35),
+		0 6px 18px rgba(0, 0, 0, 0.72);
+	cursor: grabbing;
+}
+
+.fh-hud.is-compact .fh-hud-drawer {
+	display: none;
+	position: absolute;
+	top: calc(100% + 5px);
+	left: 0;
+	padding: 8px;
+	border-radius: 10px;
+	background: rgba(18, 13, 10, 0.95);
+	border: 1px solid rgba(235, 190, 108, 0.65);
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.8);
+	backdrop-filter: blur(6px);
+	gap: 5px;
+	z-index: 125;
+}
+
+.fh-hud.is-compact.is-expanded {
+	z-index: 220;
+}
+
+.fh-hud.is-compact.is-expanded .fh-hud-drawer {
+	display: flex;
+}
+
+.fh-hud.is-compact .fh-hud-collapse-btn {
+	display: none;
+}
+
+.fh-hud-chip.danger-chip {
+	border-color: rgba(248, 113, 113, 0.55);
+	color: #fecaca;
+}
+
+.fh-hud-chip.subtle {
+	border-color: rgba(212, 170, 96, 0.28);
+	color: #cbbba0;
+	background: rgba(255, 255, 255, 0.06);
+}
+
+.fh-hud-chip {
+	padding: 3px 8px;
+	border-radius: 999px;
+	background: rgba(18, 14, 11, 0.88);
+	border: 1px solid rgba(235, 190, 108, 0.5);
+	color: #f6ecd7;
+	font-size: 11px;
+	line-height: 1.3;
+	font-weight: 600;
+	cursor: default;
+	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.fh-hud-chip.btn {
+	cursor: pointer;
+}
+
+.fh-hud-chip.btn:hover {
+	border-color: #fde047;
+	background: rgba(54, 38, 22, 0.94);
+}
+
+.fh-hud-chip.warn {
+	border-color: #f87171;
+	background: rgba(127, 29, 29, 0.92);
+	color: #fee2e2;
+}
+
+.fh-hud-chip.chord {
+	border-color: #c084fc;
+	background: rgba(76, 29, 149, 0.94);
+	color: #f3e8ff;
+	font-size: 13px;
+}
+
+.fh-muted {
+	color: #b7a88e;
+	font-size: 12px;
+}
+
+.fh-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.fh-row-between {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.fh-choice-btn {
+	text-align: left;
+	padding: 11px 14px;
+	border-radius: 10px;
+	border: 1px solid rgba(212, 170, 96, 0.36);
+	background: rgba(255, 245, 224, 0.05);
+	color: #f6ecd7;
+	cursor: pointer;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	transition:
+		background 0.14s ease,
+		border-color 0.14s ease;
+}
+
+.fh-choice-btn:hover:not(:disabled) {
+	background: rgba(245, 180, 62, 0.16);
+	border-color: #fbbf24;
+}
+
+.fh-choice-btn:disabled {
+	opacity: 0.42;
+	cursor: not-allowed;
+}
+
+/* 将灵家园 / 养成与锻造室 */
+.fh-input {
+	width: 100%;
+	box-sizing: border-box;
+	padding: 6px 10px;
+	border-radius: 8px;
+	border: 1px solid rgba(212, 170, 96, 0.38);
+	background: rgba(12, 10, 8, 0.72);
+	color: #f6ecd7;
+	font-size: 12.5px;
+	outline: none;
+}
+
+.fh-input:focus {
+	border-color: #fbbf24;
+}
+
+.fh-btn.xs {
+	padding: 2px 7px;
+	font-size: 11px;
+	border-radius: 6px;
+}
+
+.fh-tab.xs {
+	padding: 3px 6px;
+	font-size: 11px;
+}
+
+.fh-tag.xs {
+	padding: 1px 5px;
+	font-size: 10px;
+}
+
+.fh-spirit-pick-scroll {
+	max-height: 46vh;
+	overflow-y: auto;
+	padding-right: 4px;
+	-webkit-overflow-scrolling: touch;
+}
+
+.fh-ws-resbar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-bottom: 10px;
+	padding: 8px 10px;
+	border-radius: 10px;
+	background: rgba(14, 11, 8, 0.65);
+	border: 1px solid rgba(212, 170, 96, 0.25);
+}
+
+.fh-ws-res-pill {
+	font-size: 11.5px;
+	font-weight: 600;
+	padding: 3px 8px;
+	border-radius: 999px;
+	background: rgba(255, 245, 224, 0.06);
+	border: 1px solid rgba(212, 170, 96, 0.2);
+}
+
+.fh-ws-split {
+	display: flex;
+	gap: 12px;
+	min-height: 400px;
+	max-height: 64vh;
+}
+
+.fh-ws-side {
+	width: 245px;
+	flex-shrink: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-height: 0;
+}
+
+.fh-ws-grade-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.fh-ws-list {
+	flex: 1;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	padding-right: 4px;
+	-webkit-overflow-scrolling: touch;
+}
+
+.fh-ws-item {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 8px;
+	border-radius: 8px;
+	border: 1px solid rgba(212, 170, 96, 0.18);
+	border-left: 3px solid #d6d3d1;
+	background: rgba(28, 23, 18, 0.72);
+	cursor: pointer;
+	transition:
+		border-color 0.12s ease,
+		background 0.12s ease;
+}
+
+.fh-ws-item:hover {
+	background: rgba(245, 180, 62, 0.12);
+}
+
+.fh-ws-item.active {
+	border-color: #fbbf24;
+	background: rgba(251, 191, 36, 0.16);
+}
+
+.fh-ws-detail {
+	flex: 1;
+	min-width: 0;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding-right: 4px;
+	-webkit-overflow-scrolling: touch;
+}
+
+.fh-ws-prog-bar {
+	width: 100%;
+	height: 7px;
+	border-radius: 99px;
+	background: rgba(255, 255, 255, 0.1);
+	overflow: hidden;
+}
+
+.fh-ws-prog-fill {
+	height: 100%;
+	border-radius: 99px;
+	transition: width 0.2s ease;
+}
+
+.fh-ws-ratings {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 6px 12px;
+}
+
+.fh-ws-rate-cell {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.fh-ws-rate-track {
+	flex: 1;
+	height: 6px;
+	border-radius: 99px;
+	background: rgba(255, 255, 255, 0.1);
+	overflow: hidden;
+}
+
+.fh-ws-slot-grid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+}
+
+.fh-ws-slot-empty {
+	min-height: 78px;
+	border-radius: 10px;
+	border: 1px dashed rgba(212, 170, 96, 0.4);
+	background: rgba(255, 245, 224, 0.03);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	cursor: pointer;
+}
+
+.fh-ws-slot-empty:hover {
+	border-color: #fbbf24;
+	background: rgba(251, 191, 36, 0.08);
+}
+
+.fh-ws-equip-card {
+	padding: 8px 10px;
+	border-radius: 10px;
+	border: 1px solid rgba(212, 170, 96, 0.4);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.fh-ws-equip-card.fh-batch-selected {
+	box-shadow:
+		0 0 0 2px rgba(248, 113, 113, 0.65),
+		0 4px 14px rgba(220, 38, 38, 0.28);
+}
+
+.fh-ws-dismantle-bar {
+	border-color: rgba(248, 113, 113, 0.42);
+	background: rgba(127, 29, 29, 0.14);
+}
+
+.fh-ws-forge-scroll {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.fh-ws-pips {
+	display: flex;
+	gap: 5px;
+}
+
+.fh-ws-pip {
+	width: 24px;
+	height: 7px;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.12);
+	border: 1px solid rgba(212, 170, 96, 0.25);
+}
+
+.fh-ws-pip.on {
+	background-color: #f59e0b;
+	background-image: linear-gradient(90deg, #f59e0b, #fde047);
+	border-color: #fef08a;
+}
+
+.fh-clamp-2 {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+/* 手机端与安全区适配 */
+.fh-root {
+	padding-top: env(safe-area-inset-top, 0px);
+	padding-bottom: env(safe-area-inset-bottom, 0px);
+	padding-left: env(safe-area-inset-left, 0px);
+	padding-right: env(safe-area-inset-right, 0px);
+	touch-action: manipulation;
+}
+
+/* 战斗内 HUD：桌面展开态保持紧贴原生 #system 下方；紧凑胶囊态由 JS 智能定位 */
+.fh-hud:not(.is-compact) {
+	top: calc(46px + env(safe-area-inset-top, 0px));
+	left: max(10px, env(safe-area-inset-left, 10px));
+	right: max(84px, env(safe-area-inset-right, 84px));
+	width: auto;
+	height: auto;
+}
+
+/* 大厅/地图的 h2 在窄屏下自动换行，避免按钮溢出 */
+.fh-section h2 {
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+@media (max-width: 820px) {
+	.fh-hide-mobile {
+		display: none !important;
+	}
+	.fh-topbar {
+		padding: 6px 10px;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+	.fh-lobby {
+		padding: 14px 10px 28px;
+		gap: 12px;
+	}
+	.fh-hero h1 {
+		font-size: clamp(28px, 8.5vw, 40px);
+		letter-spacing: 6px;
+	}
+	.fh-section {
+		padding: 12px;
+	}
+	.fh-card-grid,
+	.fh-card-grid.wide {
+		grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
+	}
+	.fh-main {
+		flex-direction: column;
+	}
+	.fh-map-stage {
+		padding: 8px;
+		justify-content: flex-start;
+	}
+	.fh-grid {
+		gap: 5px;
+		padding: 8px;
+	}
+	.fh-sidebar {
+		width: 100%;
+		max-height: 28vh;
+		border-left: none;
+		border-top: 1px solid rgba(212, 170, 96, 0.25);
+		padding: 8px 10px;
+	}
+	.fh-cell {
+		width: clamp(40px, 12vw, 60px);
+		height: clamp(40px, 12vw, 60px);
+	}
+	.fh-cell-icon {
+		font-size: 16px;
+	}
+	.fh-cell-label {
+		font-size: 9.5px;
+	}
+	.fh-modal-backdrop {
+		padding: 8px;
+	}
+	.fh-modal {
+		width: 100%;
+		max-width: 100%;
+		max-height: 94%;
+	}
+	.fh-modal-header {
+		padding: 10px 12px;
+	}
+	.fh-modal-body {
+		padding: 10px 12px;
+	}
+	.fh-ws-split {
+		flex-direction: column;
+		max-height: none;
+	}
+	.fh-ws-side {
+		width: 100%;
+		max-height: 28vh;
+	}
+	.fh-ws-slot-grid {
+		grid-template-columns: 1fr;
+	}
+	.fh-ws-ratings {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.fh-hud-chip {
+		font-size: 11px;
+		padding: 3px 8px;
+	}
+}
+
+/* === v9 美术资源、内联 SVG 图标、场景底图、原画卡牌与品质流光 === */
+.fh-ico-wrap {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	line-height: 1;
+}
+
+.fh-svg-icon {
+	display: block;
+	flex-shrink: 0;
+}
+
+.fh-ico-text {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	line-height: 1.25;
+	vertical-align: middle;
+}
+
+/* 大厅 / 地图 / 弹窗 暗角场景底图（仅在完整图包模式下渲染 <img>，文字模式自动无图） */
+.fh-root-bg,
+.fh-scene-bg,
+.fh-modal-bg {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+	z-index: 0;
+}
+
+.fh-root-bg img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	opacity: 0.2;
+	filter: saturate(0.95) brightness(0.7);
+}
+
+.fh-root-bg::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background: radial-gradient(ellipse at 50% 18%, rgba(28, 19, 13, 0.35), rgba(14, 11, 9, 0.92) 78%);
+}
+
+.fh-lobby,
+.fh-main {
+	position: relative;
+	z-index: 1;
+}
+
+.fh-scene-bg img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	opacity: 0.28;
+	filter: saturate(0.92) brightness(0.68);
+}
+
+.fh-scene-bg::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background: radial-gradient(ellipse at 50% 45%, rgba(20, 15, 11, 0.28), rgba(14, 11, 9, 0.88) 82%);
+}
+
+.fh-map-stage > *:not(.fh-scene-bg) {
+	position: relative;
+	z-index: 1;
+}
+
+.fh-modal.has-bg {
+	position: relative;
+	overflow: hidden;
+}
+
+.fh-modal.has-bg > *:not(.fh-modal-bg) {
+	position: relative;
+	z-index: 1;
+}
+
+.fh-modal-bg img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	opacity: 0.16;
+	filter: brightness(0.65) saturate(0.9);
+}
+
+.fh-modal-bg::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(180deg, rgba(24, 18, 14, 0.65), rgba(15, 11, 9, 0.92));
+}
+
+/* 大厅 Hero 英雄画幅横幅 */
+.fh-hero {
+	flex-shrink: 0;
+	width: 100%;
+}
+
+.fh-hero.has-bg {
+	position: relative;
+	flex-shrink: 0;
+	width: 100%;
+	overflow: hidden;
+	border-radius: 16px;
+	border: 1px solid rgba(235, 190, 108, 0.48);
+	padding: 34px 28px 30px;
+	margin-bottom: 16px;
+	background-color: #1c140e;
+	box-shadow:
+		0 14px 40px rgba(0, 0, 0, 0.55),
+		inset 0 0 0 1px rgba(247, 213, 139, 0.14);
+}
+
+.fh-hero-img {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: center 42%;
+	opacity: 0.52;
+	filter: saturate(1.06) contrast(1.04);
+	z-index: 0;
+}
+
+.fh-hero.has-bg::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(180deg, rgba(16, 12, 9, 0.42) 0%, rgba(18, 13, 10, 0.68) 65%, rgba(14, 10, 8, 0.88) 100%);
+	z-index: 0;
+}
+
+.fh-hero-inner {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+}
+
+.fh-hero-eyebrow {
+	display: inline-block;
+	padding: 2px 12px;
+	border-radius: 999px;
+	font-size: 11px;
+	letter-spacing: 2.4px;
+	color: #f3d28e;
+	background-color: rgba(24, 17, 11, 0.72);
+	border: 1px solid rgba(235, 190, 108, 0.42);
+}
+
+/* 难度卡 / 二十四境卡 背景图叠层 */
+.fh-diff-card.has-bg,
+.fh-realm-card.has-bg {
+	position: relative;
+	overflow: hidden;
+	background-color: #1c1611;
+}
+
+.fh-card-bg-img {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	opacity: 0.34;
+	filter: brightness(0.75) saturate(1.02);
+	z-index: 0;
+}
+
+.fh-diff-card.has-bg::after,
+.fh-realm-card.has-bg::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(180deg, rgba(20, 15, 11, 0.46) 0%, rgba(16, 12, 9, 0.86) 100%);
+	z-index: 0;
+}
+
+.fh-card-fg {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+}
+
+.fh-diff-card.selected .fh-card-bg-img {
+	opacity: 0.48;
+}
+
+.fh-info-card {
+	border-left: 2px solid rgba(212, 170, 96, 0.48);
+}
+
+/* 头像容器增强：支持多尺寸、圆形、将灵角标叠放与头部居中裁切 */
+.fh-avatar-wrap {
+	position: relative;
+	overflow: hidden;
+	flex-shrink: 0;
+}
+
+.fh-avatar-wrap img {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: center 18%;
+}
+
+.fh-avatar-wrap.sm {
+	width: 38px;
+	height: 38px;
+	border-radius: 8px;
+	font-size: 15px;
+}
+
+.fh-avatar-wrap.xs {
+	width: 24px;
+	height: 24px;
+	border-radius: 999px;
+	font-size: 11px;
+	border-width: 1.5px;
+}
+
+.fh-avatar-wrap.circle {
+	border-radius: 999px;
+}
+
+.fh-avatar-letter {
+	position: relative;
+	z-index: 0;
+	font-family: "Noto Serif SC", "Songti SC", "STSong", serif;
+	font-weight: 700;
+	color: #f6dc9f;
+}
+
+.fh-avatar-stack {
+	position: relative;
+	display: inline-flex;
+	flex-shrink: 0;
+}
+
+.fh-avatar-stack .fh-avatar-wrap.xs {
+	position: absolute;
+	right: -5px;
+	bottom: -4px;
+	z-index: 2;
+	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+
+/* 道具 / 装备原画缩略框 */
+.fh-art-thumb {
+	position: relative;
+	flex-shrink: 0;
+	border-radius: 9px;
+	border: 1.5px solid rgba(212, 170, 96, 0.48);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	box-shadow:
+		inset 0 0 10px rgba(0, 0, 0, 0.55),
+		0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.fh-art-thumb img {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: center;
+}
+
+.fh-art-thumb.q-legend,
+.fh-art-thumb.eq-legend {
+	box-shadow:
+		0 0 12px rgba(255, 189, 74, 0.35),
+		inset 0 0 8px rgba(255, 189, 74, 0.25);
+}
+
+.fh-art-thumb.q-rare,
+.fh-art-thumb.eq-rare {
+	box-shadow:
+		0 0 8px rgba(88, 180, 255, 0.24),
+		inset 0 0 8px rgba(0, 0, 0, 0.5);
+}
+
+.fh-art-thumb.eq-epic {
+	box-shadow:
+		0 0 10px rgba(192, 132, 252, 0.3),
+		inset 0 0 8px rgba(0, 0, 0, 0.5);
+}
+
+.fh-item-card.q-legend {
+	box-shadow:
+		inset 0 1px 0 rgba(255, 215, 128, 0.22),
+		0 4px 14px rgba(180, 110, 20, 0.14);
+}
+
+.fh-ws-equip-card.fh-double-red {
+	border-color: #f87171 !important;
+	box-shadow:
+		0 0 16px rgba(248, 113, 113, 0.3),
+		inset 0 0 0 1px rgba(254, 202, 202, 0.28);
+}
+
+/* 私人牌堆卡牌原画缩略层 */
+.fh-playcard {
+	position: relative;
+	overflow: hidden;
+}
+
+.fh-playcard.has-art {
+	min-height: 78px;
+	padding: 0;
+}
+
+.fh-playcard-art {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: center 28%;
+	opacity: 0.62;
+	z-index: 0;
+}
+
+.fh-playcard-scrim {
+	display: none;
+}
+
+.fh-playcard.has-art .fh-playcard-scrim {
+	display: block;
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(180deg, rgba(16, 12, 9, 0.72) 0%, rgba(16, 12, 9, 0.28) 45%, rgba(14, 10, 8, 0.88) 100%);
+	z-index: 0;
+}
+
+.fh-playcard-content {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	gap: 4px;
+	height: 100%;
+}
+
+.fh-playcard.has-art .fh-playcard-content {
+	padding: 7px 9px;
+}
+
+.fh-playcard-suit {
+	font-weight: 800;
+	font-size: 12px;
+	text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.fh-playcard-type {
+	font-size: 10px;
+	padding: 0 4px;
+	border-radius: 4px;
+	background-color: rgba(0, 0, 0, 0.45);
+}
+
+.fh-playcard-name {
+	font-weight: 700;
+	font-size: 13px;
+	text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+
+.fh-playcard-extra {
+	font-size: 10.5px;
+}
+
+.fh-playcard.nature-fire {
+	border-color: rgba(249, 115, 22, 0.75);
+}
+
+.fh-playcard.nature-thunder {
+	border-color: rgba(168, 85, 247, 0.78);
+}
+
+.fh-playcard.nature-ice {
+	border-color: rgba(56, 189, 248, 0.78);
+}
+
+.fh-playcard.nature-stab {
+	border-color: rgba(234, 179, 8, 0.75);
+}
+
+/* 地图格子：BOSS/主将迷你圆形头像与空地石点 */
+.fh-cell-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 999px;
+	background-color: rgba(212, 170, 96, 0.32);
+}
+
+.fh-cell-portrait {
+	width: 34px;
+	height: 34px;
+	border-radius: 999px;
+	overflow: hidden;
+	border: 1.5px solid #fbbf24;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+	flex-shrink: 0;
+}
+
+.fh-cell-portrait.boss {
+	width: 38px;
+	height: 38px;
+	border-color: #f87171;
+	box-shadow: 0 0 10px rgba(248, 113, 113, 0.55);
+}
+
+.fh-cell-portrait img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: center 18%;
+}
+
+/* 战后横幅仪式感 */
+.fh-end-banner {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 12px;
+	border-radius: 12px;
+	border: 1px solid rgba(212, 170, 96, 0.4);
+	background-color: #211a14;
+}
+
+.fh-end-banner.victory {
+	border-color: rgba(251, 191, 36, 0.65);
+	box-shadow: inset 0 0 28px rgba(245, 158, 11, 0.14);
+}
+
+.fh-end-banner.legend {
+	border-color: rgba(253, 224, 71, 0.85);
+	box-shadow: inset 0 0 36px rgba(250, 204, 21, 0.22);
+}
+
+.fh-end-banner.defeat {
+	border-color: rgba(248, 113, 113, 0.6);
+	box-shadow: inset 0 0 28px rgba(185, 28, 28, 0.16);
+}
+
+.fh-end-badge {
+	align-self: center;
+	padding: 3px 18px;
+	border-radius: 999px;
+	font-family: "Noto Serif SC", "Songti SC", serif;
+	font-weight: 800;
+	letter-spacing: 4px;
+	font-size: 13px;
+	color: #fde68a;
+	background-color: rgba(124, 45, 18, 0.6);
+	border: 1px solid rgba(251, 191, 36, 0.6);
+}
+
+.fh-end-banner.defeat .fh-end-badge {
+	color: #fecaca;
+	background-color: rgba(127, 29, 29, 0.65);
+	border-color: rgba(248, 113, 113, 0.6);
+}
+
+.fh-ach-done {
+	box-shadow:
+		inset 0 0 0 1px rgba(251, 191, 36, 0.22),
+		0 4px 12px rgba(180, 120, 20, 0.12);
+}
+
+.fh-ws-slot-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+}
+
+/* 轻量文字模式兜底：确保高对比纯色与清晰图标 */
+html[data-resource-mode="text"] .fh-root-bg,
+html[data-resource-mode="text"] .fh-scene-bg,
+html[data-resource-mode="text"] .fh-modal-bg,
+html[data-resource-mode="text"] .fh-hero-img,
+html[data-resource-mode="text"] .fh-card-bg-img,
+html[data-resource-mode="text"] .fh-playcard-art {
+	display: none !important;
+}
+
+@media (max-width: 680px) {
+	.fh-hero.has-bg {
+		padding: 20px 14px 18px;
+	}
+	.fh-cell-portrait {
+		width: 24px;
+		height: 24px;
+	}
+	.fh-cell-portrait.boss {
+		width: 26px;
+		height: 26px;
+	}
+	.fh-cell-icon .fh-svg-icon {
+		width: 16px !important;
+		height: 16px !important;
+	}
+	.fh-playcard.has-art {
+		min-height: 66px;
+	}
+}
+
+@media (max-width: 520px) {
+	.fh-card-grid.wide {
+		grid-template-columns: 1fr;
+	}
+}
+
+/* 手机横屏（高 <= 520 且宽 >= 560，覆盖 667×375 / 740×360 / 800×360 / 844×390 / 915×412 及 980×453 虚拟视口） */
+@media (max-height: 520px) and (min-width: 560px) {
+	.fh-hide-mobile {
+		display: none !important;
+	}
+	/* 禁用触屏横屏下悬停误触发锦旗 tooltip，改为点击开关 + fixed 定位避免被横滑顶栏裁切 */
+	.fh-banner-flag:hover:not(.open) .fh-banner-tooltip {
+		display: none;
+	}
+	.fh-banner-tooltip {
+		position: fixed;
+		min-width: 240px;
+		max-width: min(330px, calc(100vw - 16px));
+		padding: 8px 10px;
+		font-size: 11px;
+		line-height: 1.5;
+		z-index: 560;
+	}
+	.fh-topbar {
+		padding: 3px 8px;
+		gap: 4px 6px;
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		overflow-y: hidden;
+		-webkit-overflow-scrolling: touch;
+		scrollbar-width: none;
+	}
+	.fh-topbar::-webkit-scrollbar {
+		display: none;
+	}
+	.fh-top-group {
+		flex-wrap: nowrap;
+		flex-shrink: 0;
+		gap: 4px;
+	}
+	.fh-map-topbar .fh-banner-realm {
+		display: none;
+	}
+	.fh-stat-pill {
+		padding: 2px 7px;
+		font-size: 11px;
+		gap: 3px;
+		flex-shrink: 0;
+	}
+	.fh-banner-flag {
+		padding: 2px 8px;
+		font-size: 11px;
+		gap: 4px;
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+	.fh-align-box {
+		padding: 2px 6px;
+		font-size: 10.5px;
+		gap: 4px;
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+	.fh-align-bar {
+		display: none !important;
+	}
+	.fh-btn.sm {
+		padding: 2px 7px;
+		font-size: 11px;
+		gap: 3px;
+		flex-shrink: 0;
+	}
+	/* 显式恢复左右分栏，彻底消除与 @media (max-width: 820px) 竖屏规则的冲突 */
+	.fh-main {
+		flex-direction: row !important;
+	}
+	.fh-map-stage {
+		padding: 4px 6px;
+		justify-content: center;
+		min-width: 0;
+	}
+	.fh-realm-subtitle {
+		margin-bottom: 3px;
+		padding: 1px 10px;
+		font-size: 10.5px;
+		line-height: 1.35;
+		max-width: 100%;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.fh-grid {
+		gap: 3px;
+		padding: 5px;
+		border-radius: 10px;
+	}
+	/* 按真实地图行数动态等比计算格子尺寸，简单 5×6 至困难 7×8 均可一屏完整展示 */
+	.fh-cell {
+		width: clamp(30px, calc((100vh - 96px) / var(--fh-map-rows, 5) - 3px), 52px);
+		height: clamp(30px, calc((100vh - 96px) / var(--fh-map-rows, 5) - 3px), 52px);
+		border-radius: 7px;
+		gap: 1px;
+	}
+	.fh-cell-icon {
+		font-size: 13px;
+	}
+	.fh-cell-icon .fh-svg-icon {
+		width: 14px !important;
+		height: 14px !important;
+	}
+	.fh-cell-portrait {
+		width: 18px;
+		height: 18px;
+	}
+	.fh-cell-portrait.boss {
+		width: 20px;
+		height: 20px;
+	}
+	.fh-cell-label {
+		font-size: 8.5px;
+		line-height: 1.05;
+	}
+	.fh-cell-badge,
+	.fh-cell-player-pin {
+		font-size: 8px;
+		padding: 0 3px;
+		top: 1px;
+	}
+	.fh-sidebar {
+		width: clamp(172px, 25vw, 224px) !important;
+		max-height: none !important;
+		height: auto !important;
+		border-left: 1px solid rgba(212, 170, 96, 0.25) !important;
+		border-top: none !important;
+		padding: 5px 7px;
+		gap: 5px;
+	}
+	.fh-side-card {
+		padding: 5px 7px;
+		border-radius: 8px;
+		font-size: 11px;
+	}
+	.fh-side-title {
+		font-size: 11px;
+		margin-bottom: 3px;
+	}
+	.fh-sidebar .fh-avatar-wrap:not(.xs) {
+		width: 36px;
+		height: 36px;
+	}
+	.fh-log-list {
+		max-height: 110px;
+		font-size: 10px;
+		line-height: 1.4;
+	}
+	/* 横屏大厅与开局向导瘦身：Hero + 难度卡一屏清晰呈现 */
+	.fh-lobby {
+		padding: 8px 10px 18px;
+		gap: 8px;
+	}
+	.fh-hero.has-bg {
+		padding: 10px 16px 10px;
+		margin-bottom: 0;
+		border-radius: 12px;
+	}
+	.fh-hero-inner {
+		gap: 3px;
+	}
+	.fh-hero-eyebrow {
+		font-size: 9.5px;
+		padding: 1px 9px;
+		letter-spacing: 1.6px;
+	}
+	.fh-hero h1 {
+		font-size: clamp(20px, 3.6vw, 28px);
+		letter-spacing: 5px;
+	}
+	.fh-hero p {
+		margin-top: 2px;
+		font-size: 11px;
+		line-height: 1.38;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+	.fh-section {
+		padding: 9px 11px;
+		border-radius: 10px;
+	}
+	.fh-section h2 {
+		margin-bottom: 6px;
+		font-size: 13.5px;
+		gap: 6px;
+	}
+	.fh-card-grid.wide {
+		grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+		gap: 7px;
+	}
+	.fh-card-grid {
+		grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+		gap: 6px;
+	}
+	.fh-pick-card {
+		padding: 7px 9px;
+		gap: 3px;
+	}
+	.fh-spirit-pick-scroll {
+		max-height: 56vh;
+	}
+	/* 横屏通用弹窗紧凑化 */
+	.fh-modal-backdrop {
+		padding: max(5px, env(safe-area-inset-top, 5px)) max(8px, env(safe-area-inset-right, 8px)) max(5px, env(safe-area-inset-bottom, 5px)) max(8px, env(safe-area-inset-left, 8px));
+	}
+	.fh-modal {
+		max-height: 97%;
+		border-radius: 11px;
+	}
+	.fh-modal-header {
+		padding: 6px 12px;
+		gap: 8px;
+	}
+	.fh-modal-header h3 {
+		font-size: 14px;
+	}
+	.fh-modal-header .fh-avatar-wrap {
+		width: 32px;
+		height: 32px;
+	}
+	.fh-modal-subtitle {
+		font-size: 10.5px;
+		line-height: 1.25;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.fh-modal-body {
+		padding: 7px 11px;
+		gap: 6px;
+	}
+	.fh-modal-footer {
+		padding: 5px 12px;
+		gap: 6px;
+	}
+	.fh-item-card .fh-art-thumb {
+		width: 34px !important;
+		height: 34px !important;
+	}
+	/* 横屏将灵家园：资源栏与控制栏单行横滑，强制左右双栏并独享主体高度 */
+	.fh-modal-workshop .fh-modal-subtitle {
+		display: none;
+	}
+	.fh-modal-workshop .fh-modal-body {
+		padding: 6px 10px;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+	}
+	.fh-modal-workshop .fh-ws-wrap {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		min-height: 0;
+	}
+	.fh-modal-workshop .fh-ws-wrap:not(.is-forge) {
+		overflow: hidden;
+	}
+	.fh-modal-workshop .fh-ws-wrap.is-forge {
+		overflow: hidden;
+	}
+	.fh-modal-workshop .fh-ws-wrap.is-forge .fh-ws-forge-scroll {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding-right: 4px;
+		padding-bottom: 12px;
+		-webkit-overflow-scrolling: touch;
+	}
+	.fh-ws-resbar {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		overflow-y: hidden;
+		padding: 4px 7px;
+		margin-bottom: 5px;
+		gap: 4px;
+		flex-shrink: 0;
+		-webkit-overflow-scrolling: touch;
+		scrollbar-width: none;
+	}
+	.fh-ws-resbar::-webkit-scrollbar,
+	.fh-ws-ctrlbar::-webkit-scrollbar {
+		display: none;
+	}
+	.fh-ws-res-pill {
+		font-size: 10.5px;
+		padding: 2px 6px;
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
+	.fh-ws-ctrlbar {
+		flex-wrap: nowrap !important;
+		overflow-x: auto;
+		overflow-y: hidden;
+		margin-bottom: 5px !important;
+		gap: 6px !important;
+		flex-shrink: 0;
+		-webkit-overflow-scrolling: touch;
+		scrollbar-width: none;
+	}
+	.fh-ws-ctrlbar > .fh-tabs,
+	.fh-ws-ctrlbar > .fh-row {
+		flex-wrap: nowrap !important;
+		flex-shrink: 0;
+	}
+	.fh-ws-ctrlbar .fh-tab {
+		padding: 3px 9px;
+		font-size: 11px;
+		white-space: nowrap;
+	}
+	.fh-ws-split {
+		flex-direction: row !important;
+		flex: 1;
+		min-height: 170px;
+		height: calc(100vh - 134px);
+		max-height: none !important;
+		gap: 8px;
+	}
+	.fh-ws-side {
+		width: clamp(168px, 27vw, 212px) !important;
+		max-height: none !important;
+		gap: 4px;
+	}
+	.fh-ws-side .fh-input {
+		padding: 3px 8px;
+		font-size: 11px;
+	}
+	.fh-ws-item {
+		padding: 4px 6px;
+		gap: 6px;
+	}
+	.fh-ws-detail {
+		gap: 6px;
+	}
+	.fh-ws-slot-grid {
+		grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+		gap: 6px;
+	}
+	.fh-ws-ratings {
+		grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+		gap: 3px 8px;
+	}
+	.fh-hud:not(.is-compact) {
+		gap: 3px 4px;
+		top: calc(42px + env(safe-area-inset-top, 0px));
+		max-width: 41%;
+	}
+	.fh-hud-chip {
+		font-size: 10.5px;
+		padding: 2px 7px;
+	}
+}
+
+/* 战斗内矮屏/横屏（含 16:9 手机横屏 667×375 在 980px 虚拟桌面视口下的 551px 高） */
+@media (max-height: 580px) and (min-width: 560px) {
+	body.fh-in-battle #resource-packs-button {
+		top: max(3px, env(safe-area-inset-top, 3px)) !important;
+		right: max(3px, env(safe-area-inset-right, 3px)) !important;
+		padding: 2px 7px !important;
+		font-size: 10px !important;
+		border-radius: 999px !important;
+		background: rgba(20, 15, 11, 0.82) !important;
+		color: #f3d28e !important;
+		border-color: rgba(212, 170, 96, 0.48) !important;
+		opacity: 0.72;
+	}
+}
+
+/* 战斗内打开的模态框：手机真机在 980px 虚拟桌面视口下补偿字号与按钮热区，避免蚂蚁字 */
+@media (max-height: 580px) and (min-width: 880px) {
+	.fh-modal-backdrop.fh-in-battle-modal {
+		font-size: 15px;
+	}
+	.fh-modal-backdrop.fh-in-battle-modal .fh-modal-header h3 {
+		font-size: 17px;
+	}
+	.fh-modal-backdrop.fh-in-battle-modal .fh-btn.sm,
+	.fh-modal-backdrop.fh-in-battle-modal .fh-tab {
+		font-size: 13px;
+		padding: 4px 11px;
+	}
+	.fh-modal-backdrop.fh-in-battle-modal .fh-sk-name {
+		font-size: 14.5px;
+	}
+	.fh-modal-backdrop.fh-in-battle-modal .fh-sk-desc {
+		font-size: 13px;
+		line-height: 1.5;
+	}
+	.fh-modal-backdrop.fh-in-battle-modal .fh-inspect-search {
+		font-size: 13.5px;
+		padding: 6px 11px;
+	}
+}
+
+/* ============================================================================
+ * 牌局舒适度增强（仅在 body.fh-in-battle 生效，绝不干扰其他模式）
+ * 1. 禁用出牌倒计时条  2. 大量手牌平滑横滑与悬停高亮  3. 大量技能/标记防爆屏滚动
+ * ========================================================================== */
+
+/* 1. 隐藏原生与十周年 UI / 自用美化出牌倒计时条（需同时带有 fh-no-countdown 类） */
+body.fh-in-battle.fh-no-countdown #jindutiaopl,
+body.fh-in-battle.fh-no-countdown #progresspl,
+body.fh-in-battle.fh-no-countdown #dui-progress,
+body.fh-in-battle.fh-no-countdown .jindutiaopl,
+body.fh-in-battle.fh-no-countdown #timer,
+body.fh-in-battle.fh-no-countdown #arena .player > .timer,
+body.fh-in-battle.fh-no-countdown #arena .player .timebar {
+	display: none !important;
+	visibility: hidden !important;
+	pointer-events: none !important;
+}
+
+/* 2. 大量手牌横向滑动优化（兼容原版 UI 与十周年 UI 的 #handcards1Container） */
+body.fh-in-battle #handcards1.scrollh,
+body.fh-in-battle #handcards2.scrollh,
+body.fh-in-battle #arena #handcards1.scrollh,
+body.fh-in-battle .hand-cards.scrollh,
+body.fh-in-battle #me > .scrollh {
+	overflow-x: auto !important;
+	overflow-y: hidden !important;
+	-webkit-overflow-scrolling: touch;
+	touch-action: pan-x;
+	overscroll-behavior-x: contain;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(235, 190, 108, 0.72) rgba(18, 13, 9, 0.45);
+}
+
+body.fh-in-battle #handcards1.scrollh::-webkit-scrollbar,
+body.fh-in-battle #handcards2.scrollh::-webkit-scrollbar,
+body.fh-in-battle .hand-cards.scrollh::-webkit-scrollbar,
+body.fh-in-battle #me > .scrollh::-webkit-scrollbar {
+	height: 6px !important;
+	display: block !important;
+}
+
+body.fh-in-battle #handcards1.scrollh::-webkit-scrollbar-track,
+body.fh-in-battle #handcards2.scrollh::-webkit-scrollbar-track,
+body.fh-in-battle .hand-cards.scrollh::-webkit-scrollbar-track,
+body.fh-in-battle #me > .scrollh::-webkit-scrollbar-track {
+	background: rgba(18, 13, 9, 0.55);
+	border-radius: 999px;
+}
+
+body.fh-in-battle #handcards1.scrollh::-webkit-scrollbar-thumb,
+body.fh-in-battle #handcards2.scrollh::-webkit-scrollbar-thumb,
+body.fh-in-battle .hand-cards.scrollh::-webkit-scrollbar-thumb,
+body.fh-in-battle #me > .scrollh::-webkit-scrollbar-thumb {
+	background: linear-gradient(90deg, rgba(212, 165, 86, 0.78), rgba(250, 212, 125, 0.92));
+	border-radius: 999px;
+	border: 1px solid rgba(30, 20, 10, 0.65);
+}
+
+/* 悬停或选中手牌时置顶并轻微描边，防止紧凑堆叠时被右侧卡牌遮挡花色点数 */
+body.fh-in-battle #handcards1 .card:hover,
+body.fh-in-battle .hand-cards .card:hover {
+	z-index: 35 !important;
+	filter: drop-shadow(0 0 6px rgba(253, 224, 71, 0.6));
+}
+
+body.fh-in-battle #handcards1 .card.selected,
+body.fh-in-battle .hand-cards .card.selected {
+	z-index: 40 !important;
+}
+
+/* 3. 十周年 UI 技能栏防爆屏（严格收束在主将与手牌之间的专属列内，动态限高绝不遮挡「结束出牌」） */
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded,
+body.fh-in-battle #arena > .gskill-control.fh-skill-crowded {
+	display: flex !important;
+	flex-direction: column !important;
+	box-sizing: border-box !important;
+	width: var(--fh-skill-width, min(148px, 16vw)) !important;
+	max-width: var(--fh-skill-width, min(148px, 16vw)) !important;
+	max-height: var(--fh-skill-max-h, min(26vh, 196px)) !important;
+	overflow-y: auto !important;
+	overflow-x: hidden !important;
+	padding: 5px 5px 5px 4px !important;
+	border-radius: 10px;
+	background: rgba(16, 12, 9, 0.78);
+	border: 1px solid rgba(235, 190, 108, 0.42);
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.58);
+	backdrop-filter: blur(4px);
+	-webkit-overflow-scrolling: touch;
+	touch-action: pan-y;
+	overscroll-behavior-y: contain;
+	pointer-events: auto !important;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(235, 190, 108, 0.78) rgba(18, 13, 9, 0.42);
+	z-index: 4 !important;
+}
+
+/* 避开 Chromium flex-wrap: wrap-reverse + overflow-y: auto 导致顶部无法向上滚动的缺陷 */
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .enable,
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .trigger,
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .combined,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .enable,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .trigger,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .combined,
+body.fh-in-battle #arena > .gskill-control.fh-skill-crowded > .enable,
+body.fh-in-battle #arena > .gskill-control.fh-skill-crowded > .trigger {
+	display: flex !important;
+	flex-wrap: wrap !important;
+	flex-direction: row !important;
+	justify-content: center !important;
+	align-content: flex-start !important;
+	gap: 4px !important;
+	position: relative !important;
+	left: 0 !important;
+	right: auto !important;
+	margin-left: 0 !important;
+	margin-right: 0 !important;
+	padding-left: 0 !important;
+	padding-right: 0 !important;
+	transform: none !important;
+	box-sizing: border-box !important;
+	width: 100% !important;
+	flex-shrink: 0 !important;
+}
+
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .trigger,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .trigger {
+	margin-top: 5px;
+	padding-top: 5px;
+	border-top: 1px dashed rgba(235, 190, 108, 0.32);
+}
+
+/* 拥挤态下清除 float 并严格双列排布，避免窄屏差数像素折成单列拉高 */
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .enable > .skillitem,
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .enable > .xiandingji,
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .combined > .skillitem,
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .combined > .xiandingji,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .enable > .skillitem,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .enable > .xiandingji,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .combined > .skillitem,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .combined > .xiandingji {
+	float: none !important;
+	position: relative !important;
+	left: auto !important;
+	right: auto !important;
+	margin: 0 !important;
+	width: calc(50% - 2px) !important;
+	min-width: 0 !important;
+	height: 29px !important;
+	line-height: 1 !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	text-align: center !important;
+	text-indent: 0 !important;
+	font-size: 13.5px !important;
+	padding: 0 3px !important;
+	box-sizing: border-box !important;
+	background-size: 100% 100% !important;
+	background-position: center !important;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	transform: none !important;
+}
+
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .trigger > .skillitem,
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .trigger > .xiandingji,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .trigger > .skillitem,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .trigger > .xiandingji {
+	float: none !important;
+	margin: 0 !important;
+	width: calc(50% - 2px) !important;
+	min-width: 0 !important;
+	height: 23px !important;
+	line-height: 21px !important;
+	font-size: 12.5px !important;
+	padding: 0 3px !important;
+	box-sizing: border-box !important;
+	border-radius: 5px;
+	border: 1px solid rgba(212, 170, 96, 0.34);
+	background-color: rgba(34, 24, 15, 0.85);
+	background-size: 100% 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	transform: none !important;
+}
+
+/* 超多技能（>= 14 个）进一步精简行高，兼顾清晰度与单屏可见量 */
+body.fh-in-battle #arena > .skill-control.fh-skill-dense > .trigger > .skillitem,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-dense > .trigger > .skillitem {
+	height: 21px !important;
+	line-height: 19px !important;
+	font-size: 11.5px !important;
+}
+
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded::-webkit-scrollbar,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded::-webkit-scrollbar,
+body.fh-in-battle #arena > .gskill-control.fh-skill-crowded::-webkit-scrollbar {
+	width: 5px;
+}
+
+body.fh-in-battle #arena > .skill-control.fh-skill-crowded::-webkit-scrollbar-thumb,
+body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded::-webkit-scrollbar-thumb,
+body.fh-in-battle #arena > .gskill-control.fh-skill-crowded::-webkit-scrollbar-thumb {
+	background: rgba(235, 190, 108, 0.78);
+	border-radius: 999px;
+}
+
+/* 4. 原版 UI 控制条溢出时的滚动条暗金高亮（顺应原生 .controloverflow 布局） */
+body.fh-in-battle #control.controloverflow {
+	touch-action: pan-x;
+	-webkit-overflow-scrolling: touch;
+}
+
+body.fh-in-battle #control.controloverflow > .controlscrollbar > .controlscrollthumb {
+	background: linear-gradient(90deg, rgba(212, 165, 86, 0.85), rgba(253, 224, 71, 0.95));
+	box-shadow: 0 0 4px rgba(0, 0, 0, 0.55);
+}
+
+/* 5. 角色牌大量标记紧凑收纳滚动，避免遮挡头像与血条 */
+body.fh-in-battle #arena .player > .marks.fh-marks-crowded {
+	max-height: 74%;
+	overflow-y: auto;
+	overflow-x: hidden;
+	scrollbar-width: thin;
+	pointer-events: auto;
+	padding-right: 2px;
+}
+
+/* 6. HUD 大手牌高亮按钮与「技能与宝物速查」弹窗样式 */
+.fh-hud-chip.btn.accent {
+	border-color: #facc15;
+	background: rgba(92, 58, 16, 0.94);
+	color: #fef08a;
+}
+
+.fh-inspect-toolbar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	margin-bottom: 10px;
+}
+
+.fh-inspect-search {
+	flex: 1 1 220px;
+	min-width: 160px;
+	padding: 6px 11px;
+	border-radius: 8px;
+	border: 1px solid rgba(235, 190, 108, 0.45);
+	background: rgba(12, 9, 7, 0.82);
+	color: #f6ecd7;
+	font-size: 12.5px;
+	outline: none;
+}
+
+.fh-inspect-search:focus {
+	border-color: #fde047;
+	box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.18);
+}
+
+.fh-inspect-body {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-height: min(56vh, 460px);
+	overflow-y: auto;
+	padding-right: 4px;
+}
+
+.fh-sk-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+	gap: 8px;
+}
+
+.fh-sk-grid.compact {
+	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+	gap: 6px;
+}
+
+.fh-sk-card {
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: rgba(24, 18, 13, 0.88);
+	border: 1px solid rgba(212, 170, 96, 0.34);
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.fh-sk-card.tucked {
+	border-style: dashed;
+	border-color: rgba(180, 152, 100, 0.38);
+	background: rgba(20, 16, 12, 0.72);
+}
+
+.fh-sk-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+.fh-sk-name {
+	color: #fde68a;
+	font-size: 13px;
+	font-weight: 700;
+}
+
+.fh-sk-badges {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex-wrap: wrap;
+}
+
+.fh-sk-badge {
+	font-size: 10px;
+	line-height: 1.3;
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-weight: 600;
+	border: 1px solid transparent;
+}
+
+.fh-sk-badge.src {
+	background: rgba(56, 44, 28, 0.88);
+	color: #e5d2ad;
+	border-color: rgba(212, 170, 96, 0.35);
+}
+
+.fh-sk-badge.active {
+	background: rgba(180, 83, 9, 0.42);
+	color: #fde68a;
+	border-color: rgba(251, 191, 36, 0.65);
+}
+
+.fh-sk-badge.locked {
+	background: rgba(127, 29, 29, 0.45);
+	color: #fecaca;
+	border-color: rgba(248, 113, 113, 0.5);
+}
+
+.fh-sk-badge.passive {
+	background: rgba(30, 58, 138, 0.4);
+	color: #bfdbfe;
+	border-color: rgba(96, 165, 250, 0.45);
+}
+
+.fh-sk-badge.limited {
+	background: rgba(107, 33, 168, 0.48);
+	color: #f3e8ff;
+	border-color: rgba(192, 132, 252, 0.55);
+}
+
+.fh-sk-badge.tucked {
+	background: rgba(22, 101, 52, 0.4);
+	color: #bbf7d0;
+	border-color: rgba(74, 222, 128, 0.45);
+}
+
+.fh-sk-desc {
+	color: #dfd2ba;
+	font-size: 12px;
+	line-height: 1.48;
+	word-break: break-word;
+}
+
+.fh-enemy-card.dead {
+	opacity: 0.6;
+}
+
+@media (max-height: 580px) and (min-width: 560px) {
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded,
+	body.fh-in-battle #arena > .gskill-control.fh-skill-crowded {
+		width: var(--fh-skill-width, min(128px, 18vw)) !important;
+		max-width: var(--fh-skill-width, min(128px, 18vw)) !important;
+		max-height: var(--fh-skill-max-h, min(29vh, 130px)) !important;
+		padding: 3px 4px 3px 3px !important;
+		border-radius: 8px;
+	}
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .enable,
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .trigger,
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .combined,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .enable,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .trigger,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .combined {
+		gap: 3px !important;
+	}
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .enable > .skillitem,
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .enable > .xiandingji,
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .combined > .skillitem,
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .combined > .xiandingji,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .enable > .skillitem,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .enable > .xiandingji,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .combined > .skillitem,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .combined > .xiandingji {
+		height: 24px !important;
+		line-height: 22px !important;
+		font-size: 12px !important;
+		padding: 0 2px !important;
+	}
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .trigger > .skillitem,
+	body.fh-in-battle #arena > .skill-control.fh-skill-crowded > .trigger > .xiandingji,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .trigger > .skillitem,
+	body.fh-in-battle #arena > .skill-controlzuoshou.fh-skill-crowded > .trigger > .xiandingji {
+		height: 20px !important;
+		line-height: 18px !important;
+		font-size: 11px !important;
+		padding: 0 2px !important;
+	}
+	.fh-inspect-toolbar {
+		margin-bottom: 5px;
+		gap: 6px;
+	}
+	.fh-inspect-body {
+		max-height: 58vh;
+	}
+	.fh-sk-grid {
+		grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+		gap: 6px;
+	}
+	.fh-sk-card {
+		padding: 6px 8px;
+	}
+}
+
+/* ============================================================================
+ * 入口将灵折叠摘要条、收藏快选栏、星标按钮与等级徽章
+ * ========================================================================== */
+.fh-clamp-1 {
+	display: -webkit-box;
+	-webkit-line-clamp: 1;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.fh-spirit-summary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	padding: 10px 12px;
+	border-radius: 10px;
+	border: 1px solid rgba(251, 191, 36, 0.42);
+	background: linear-gradient(135deg, rgba(245, 180, 62, 0.12), rgba(34, 25, 17, 0.72));
+	cursor: pointer;
+	transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.fh-spirit-summary:hover {
+	border-color: rgba(251, 191, 36, 0.78);
+	background: linear-gradient(135deg, rgba(245, 180, 62, 0.17), rgba(40, 29, 20, 0.8));
+}
+
+.fh-spirit-fav-bar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 8px;
+	padding: 7px 10px;
+	border-radius: 9px;
+	border: 1px solid rgba(251, 191, 36, 0.22);
+	background: rgba(251, 191, 36, 0.05);
+}
+
+.fh-spirit-fav-label {
+	font-size: 11px;
+	font-weight: 600;
+	color: #fcd34d;
+	margin-right: 2px;
+	white-space: nowrap;
+}
+
+.fh-spirit-fav-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 3px 9px;
+	border-radius: 999px;
+	border: 1px solid rgba(212, 170, 96, 0.34);
+	background: rgba(28, 22, 16, 0.82);
+	color: #f4ead6;
+	font-size: 11.5px;
+	cursor: pointer;
+	transition: all 0.14s ease;
+}
+
+.fh-spirit-fav-chip:hover {
+	border-color: #fbbf24;
+	background: rgba(251, 191, 36, 0.16);
+}
+
+.fh-spirit-fav-chip.selected {
+	border-color: #fbbf24;
+	background: rgba(245, 180, 62, 0.24);
+	color: #fef08a;
+	box-shadow: 0 0 8px rgba(245, 180, 62, 0.25);
+}
+
+.fh-spirit-fav-lv {
+	font-size: 10.5px;
+	color: #fde68a;
+	opacity: 0.9;
+}
+
+.fh-spirit-picker-body {
+	margin-top: 10px;
+	padding-top: 10px;
+	border-top: 1px solid rgba(212, 170, 96, 0.22);
+}
+
+.fh-fav-btn.is-fav {
+	border-color: rgba(251, 191, 36, 0.72);
+	background: rgba(251, 191, 36, 0.18);
+	color: #fde68a;
+}
+
+.fh-fav-star-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border-radius: 6px;
+	border: 1px solid rgba(212, 170, 96, 0.28);
+	background: rgba(20, 15, 11, 0.65);
+	color: #a8997d;
+	font-size: 13px;
+	line-height: 1;
+	cursor: pointer;
+	transition: all 0.14s ease;
+}
+
+.fh-fav-star-btn:hover {
+	border-color: #fbbf24;
+	color: #fde68a;
+	transform: scale(1.08);
+}
+
+.fh-fav-star-btn.active {
+	border-color: rgba(251, 191, 36, 0.75);
+	background: rgba(251, 191, 36, 0.2);
+	color: #fbbf24;
+}
+
+.fh-spirit-lv-badge.is-raised {
+	color: #fde68a;
+	border-color: rgba(251, 191, 36, 0.55);
+	background: rgba(251, 191, 36, 0.14);
+}
+
+.fh-spirit-lv-inline {
+	font-size: 10.5px;
+	color: #b7a88f;
+}
+
+.fh-spirit-lv-inline.is-raised {
+	color: #fde68a;
+	font-weight: 600;
+}
+
+.fh-pick-card.is-favorited {
+	background: linear-gradient(155deg, rgba(251, 191, 36, 0.09), rgba(255, 245, 224, 0.045));
+}
+
+@media (max-height: 580px) and (min-width: 560px) {
+	.fh-spirit-summary {
+		padding: 7px 10px;
+		gap: 8px;
+	}
+	.fh-spirit-fav-bar {
+		padding: 5px 8px;
+		margin-top: 6px;
+		gap: 4px;
+	}
+	.fh-spirit-fav-chip {
+		padding: 2px 7px;
+		font-size: 11px;
+	}
+}
+
+/* ============================================================================
+ * 选将长按看技能详情与奖励领取二次确认样式
+ * ========================================================================== */
+.fh-general-chip {
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+	transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.fh-general-chip.fh-longpress-holding {
+	transform: scale(0.985);
+	border-color: rgba(251, 191, 36, 0.85) !important;
+	box-shadow: 0 0 12px rgba(251, 191, 36, 0.3);
+}
+
+.fh-gen-info-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 22px;
+	height: 20px;
+	padding: 0 5px;
+	border-radius: 6px;
+	border: 1px solid rgba(212, 170, 96, 0.42);
+	background: rgba(251, 191, 36, 0.12);
+	color: #fde68a;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1;
+	flex-shrink: 0;
+	cursor: pointer;
+	transition: all 0.14s ease;
+}
+
+.fh-gen-info-btn:hover {
+	border-color: #fbbf24;
+	background: rgba(251, 191, 36, 0.25);
+	color: #fef08a;
+}
+
+.fh-gen-skill-box {
+	padding: 9px 11px;
+	border-radius: 9px;
+	border: 1px solid rgba(212, 170, 96, 0.28);
+	background: rgba(255, 245, 224, 0.045);
+	margin-top: 6px;
+}
+
+.fh-gen-skill-box.is-derivation {
+	border-color: rgba(147, 197, 253, 0.34);
+	background: rgba(59, 130, 246, 0.07);
+}
+
+.fh-gen-skill-desc {
+	font-size: 12.5px;
+	line-height: 1.62;
+	color: #ede2cc;
+	white-space: pre-line;
+	word-break: break-word;
+}
+
+.fh-confirm-preview {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-bottom: 10px;
+}
+
+.fh-confirm-preview .fh-playcard {
+	max-width: 240px;
+	margin: 0 auto;
+	width: 100%;
+	cursor: default;
+}
+
+.fh-confirm-preview .fh-item-card,
+.fh-confirm-preview .fh-pick-card {
+	cursor: default;
+	transform: none !important;
+}
+
+.fh-confirm-msg {
+	font-size: 13px;
+	line-height: 1.6;
+	color: #f3e8d2;
+	white-space: pre-line;
+}
+
+/* 行商遭遇盲选二选一入口样式 */
+.fh-shop-blind-banner {
+	border-color: rgba(251, 191, 36, 0.36);
+	background: linear-gradient(135deg, rgba(251, 191, 36, 0.08), rgba(20, 15, 11, 0.72));
+}
+
+.fh-shop-choice-card {
+	display: flex;
+	flex-direction: column;
+	min-height: 152px;
+}
+
+.fh-shop-choice-card.is-buy {
+	border-color: rgba(251, 191, 36, 0.48);
+	background: linear-gradient(160deg, rgba(245, 180, 62, 0.12), rgba(24, 19, 15, 0.72));
+}
+
+.fh-shop-choice-card.is-leave {
+	border-color: rgba(134, 239, 172, 0.42);
+	background: linear-gradient(160deg, rgba(34, 197, 94, 0.1), rgba(24, 19, 15, 0.72));
+}
+
+/* 敌将境域环境规则横幅与环境技能高亮样式 */
+.fh-env-rule-box {
+	border-color: rgba(251, 191, 36, 0.46);
+	background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(24, 18, 13, 0.78));
+}
+
+.fh-gen-skill-box.is-env {
+	border-color: rgba(251, 191, 36, 0.45);
+	background: rgba(245, 158, 11, 0.08);
+}
+
+.fh-prep-card.is-inspectable {
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+	transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.fh-prep-card.is-inspectable:hover {
+	border-color: rgba(251, 191, 36, 0.72) !important;
+	box-shadow: 0 0 12px rgba(251, 191, 36, 0.16);
+}
+
+.fh-prep-card.is-inspectable.fh-longpress-holding {
+	transform: scale(0.985);
+	border-color: rgba(251, 191, 36, 0.9) !important;
+	box-shadow: 0 0 14px rgba(251, 191, 36, 0.28);
+}
+
+.fh-sk-card.env {
+	border-color: rgba(251, 191, 36, 0.48);
+	background: rgba(245, 158, 11, 0.08);
+}
+
+.fh-sk-badge.env {
+	color: #fde68a;
+	border-color: rgba(251, 191, 36, 0.55);
+	background: rgba(245, 158, 11, 0.2);
+}
