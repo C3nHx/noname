@@ -6,7 +6,7 @@ import { ITEM_MAP } from "../data/items.js";
 import { REALM_MAP } from "../data/realms.js";
 import { SET_MAP } from "../data/sets.js";
 import { SPIRIT_MAP } from "../data/spirits.js";
-import { collectFloorDisplayedItemIds, getCardDisplayName, getCharInfo, getEligibleGeneralPool, isEquipCard, isMountCard, isTrickCard, makeDeckCard, pickOne, pickWeightedItem, randInt, rollCardChoices, rollCardTuple, sampleUnique } from "../core/helpers.js";
+import { collectFloorDisplayedItemIds, getCardDisplayName, getCharInfo, getEligibleGeneralPool, getSetStatus, isEquipCard, isMountCard, isTrickCard, makeDeckCard, pickOne, pickWeightedItem, randInt, rollCardChoices, rollCardTuple, sampleUnique } from "../core/helpers.js";
 import { addCardToDeck, addDeputy, addGeneral, addLog, addMaxLife, changeAlignment, changeSilver, consumeOne, grantItem, grantRandomPill, healLife, loseLife, pushPrompt, removeCardFromDeck, removeGeneral, rollJiuweihu } from "../core/runState.js";
 import { blacksmithDeleteCard, buyShopCard, buyShopItem, buyShopPickToken, calcShopLeaveReward, departShop, ensureBlacksmithData, ensureCardShopData, ensureItemShopData, ensureRecruitData, ensureTreasureData, forgeCards, leaveShopWithReward, persuadeGeneral, pickTreasureItem, previewForgeChances, recruitByPickToken, recruitBySilver } from "../core/shop.js";
 import { revealAllFog } from "../core/mapGen.js";
@@ -19,18 +19,20 @@ import { bindLongPress, el, openConfirmModal, openEnemyDetailModal, openGeneralP
 import { iconText } from "./icons.js";
 
 /** 生成宝物所属套装收集进度提示（用于奖励二次确认弹窗展示） */
-function formatItemSetConfirmHint(run, item) {
+export function formatItemSetConfirmHint(run, item) {
 	if (!item?.set || !SET_MAP[item.set]) return "";
-	const setDef = SET_MAP[item.set];
+	const status = getSetStatus(run || {}).find(s => s.id === item.set);
+	if (!status) return "";
+	const total = status.total || status.members.length;
+	const ownedCnt = status.count;
 	const collected = new Set(run?.collectedItems || []);
-	const ownedCnt = (setDef.items || []).filter(id => collected.has(id)).length;
 	if (collected.has(item.id)) {
-		return `\n所属套装【${setDef.name}】：当前已收集 ${ownedCnt}/${setDef.items.length} 件（本件已在套装记录中）。`;
+		return `\n所属套装【${status.name}】：当前已收集 ${ownedCnt}/${total} 件（本件已在套装记录中）。`;
 	}
 	const nextCnt = ownedCnt + 1;
-	const hitTier = (setDef.tiers || []).find(t => t.need === nextCnt);
-	const tierTip = hitTier ? `，将立即激活「${hitTier.need}件套」效果！` : "。";
-	return `\n所属套装【${setDef.name}】：当前 ${ownedCnt}/${setDef.items.length} 件，领取后增至 ${nextCnt} 件${tierTip}`;
+	const hitTier = (status.tiers || []).find(t => Math.max(1, t.count - status.reduction) === nextCnt);
+	const tierTip = hitTier ? `，将立即激活「${hitTier.count}件套」效果！` : "。";
+	return `\n所属套装【${status.name}】：当前 ${ownedCnt}/${total} 件，领取后增至 ${nextCnt} 件${tierTip}`;
 }
 
 /** 统计战后战利品弹窗中仍未领完的奖励摘要（用于离开前二次确认防误触） */
