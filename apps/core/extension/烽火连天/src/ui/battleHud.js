@@ -2,12 +2,13 @@
 import { lib, game, get, _status } from "noname";
 import { BINGJIN_ROUND, MAX_PUBLIC_SHUFFLES } from "../constants.js";
 import { ITEM_MAP } from "../data/items.js";
+import { REALM_MAP } from "../data/realms.js";
 import { SPIRIT_ATTR_DEFS, SPIRIT_MAP } from "../data/spirits.js";
 import { AFFIX_TIER_META, EQUIP_QUALITY_META, formatEquipAffix } from "../data/spiritEquips.js";
 import { getSetStatus } from "../core/helpers.js";
 import { getPrivatePileState } from "../battle/privatePile.js";
 import { attachHorizontalWheelSupport, cycleHandDensityMode, getHandDensityMeta, getPassiveSkillCompactStats, getSkillSourceLabel, isAutoTriggerPassiveSkillsEnabled, isCompactPassiveSkillsEnabled, isCompactablePassiveSkill, isDisableCountdownEnabled, purgeCountdownUi, skillHasInteractiveEnable, sortPlayerHandcards, syncAutoTriggerPassiveSkills, syncCompactPassiveSkills, updateSkillControlCrowding } from "../battle/comfort.js";
-import { el, ensureStyleLoaded, getOverlayHost, openModal, renderDeckCard, renderItemCard, showToast } from "./components.js";
+import { el, ensureStyleLoaded, getOverlayHost, isolateOverlayFromEngineGestures, openModal, renderDeckCard, renderItemCard, showToast } from "./components.js";
 
 const CHORD_TEXT = { basic: "基本牌（本）", trick: "锦囊牌（囊）", equip: "装备牌（备）" };
 const CHORD_SHORT = { basic: "♪本", trick: "♪囊", equip: "♪备" };
@@ -166,10 +167,40 @@ function stripHtmlToText(raw) {
 		.trim();
 }
 
-/** 安全读取技能中文名与描述 */
-function getSkillDisplayMeta(skillId) {
+const CHALLENGE_NPC_SKILLS = new Set(["fh_npc_zhubing", "fh_npc_cuihuo", "fh_npc_zhenjia", "fh_npc_huojia", "fh_npc_huandou", "fh_npc_qihuo", "fh_npc_jinjia", "fh_npc_jianbao"]);
+
+/** 判定敌将技能在「敌方情报」面板中的来源标签与排序权重（境域环境/魔改/挑战/威压优先展示） */
+function classifyHudEnemySkill(skillId, player, isAlly) {
+	if (isAlly) {
+		return { label: skillId.startsWith("fh_dep_") ? "副将专属" : "副将技能", isEnv: false, priority: 2 };
+	}
+	const teamSet = new Set(Array.isArray(player?._fhTeamSkillIds) ? player._fhTeamSkillIds : []);
+	const envSet = new Set(Array.isArray(player?._fhEnvSkillIds) ? player._fhEnvSkillIds : []);
+	if (skillId === "fh_diff_pressure") return { label: "环境威压", isEnv: true, priority: 3 };
+	if (skillId === "fh_bingjin") return { label: "场景技", isEnv: true, priority: 4 };
+	if (teamSet.has(skillId) || skillId.startsWith("fh_boss_")) return { label: "境域环境", isEnv: true, priority: 1 };
+	if (skillId.startsWith("fh_egg_")) return { label: "事件词缀", isEnv: true, priority: 2 };
+	if (skillId.startsWith("fh_npc_relic_")) return { label: "镇店秘宝", isEnv: true, priority: 2 };
+	if (CHALLENGE_NPC_SKILLS.has(skillId)) return { label: "挑战专属", isEnv: true, priority: 2 };
+	if (skillId.startsWith("fh_npc_")) return { label: "境域魔改", isEnv: true, priority: 2 };
+	if (envSet.has(skillId)) return { label: "境域附加", isEnv: true, priority: 2 };
+	return { label: "敌将固有", isEnv: false, priority: 5 };
+}
+
+/** 安全读取技能中文名与描述（支持 lib.dynamicTranslate 动态数值描述） */
+function getSkillDisplayMeta(skillId, player = null) {
 	const name = stripHtmlToText(lib.translate?.[skillId] || (typeof get.translation === "function" ? get.translation(skillId) : skillId) || skillId);
-	const rawInfo = lib.translate?.[`${skillId}_info`] || (typeof get.translation === "function" ? get.translation(`${skillId}_info`) : "");
+	let rawInfo = "";
+	if (player && typeof lib.dynamicTranslate?.[skillId] === "function") {
+		try {
+			rawInfo = lib.dynamicTranslate[skillId](player, skillId) || "";
+		} catch {
+			rawInfo = "";
+		}
+	}
+	if (!rawInfo) {
+		rawInfo = lib.translate?.[`${skillId}_info`] || (typeof get.translation === "function" ? get.translation(`${skillId}_info`) : "");
+	}
 	const info = rawInfo && rawInfo !== `${skillId}_info` ? stripHtmlToText(rawInfo) : "（无额外文字说明）";
 	const def = lib.skill?.[skillId] || {};
 	const isInteractive = skillHasInteractiveEnable(skillId);
@@ -303,7 +334,7 @@ export function mountBattleHud(run, battle, onRetreat) {
 
 	const drawer = el("div", { class: "fh-hud-drawer" }, [titleChip, roundChip, shuffleChip, pileBtn, gearBtn, sortBtn, densityBtn, chordChip, retreatBtn, resetPosBtn, collapseDesktopBtn]);
 
-	const hud = el("div", { id: "fh-battle-hud", class: "fh-hud" }, [pillBtn, drawer]);
+	const hud = isolateOverlayFromEngineGestures(el("div", { id: "fh-battle-hud", class: "fh-hud" }, [pillBtn, drawer]));
 	// 挂载在 document.documentElement 上，彻底规避无名杀 document.body transform/scale 造成的 fixed 坐标错位
 	getOverlayHost().appendChild(hud);
 
@@ -670,17 +701,17 @@ function openPrivatePileModal() {
 	}
 	switchTab("pile");
 	openModal({
-		title: "私人牌堆详情（烽火）",
-		subtitle: "牌堆有序排列（队首=牌堆顶，队尾=牌堆底）；你的摸牌、牌堆底、观星与判定均作用于此，弃牌归入私人弃牌堆并在摸空后自动洗回。",
+		title: "私人牌堆（烽火）",
+		subtitle: "从左至右依次为牌堆顶至牌堆底",
 		body: [el("div", { class: "fh-tabs" }, [tabPile, tabDisc]), content],
 	});
 }
 
 /** 渲染单条技能速查卡 */
-function renderSkillInspectCard(skillId, { compacted = false, sourceLabel = "" } = {}) {
-	const meta = getSkillDisplayMeta(skillId);
+function renderSkillInspectCard(skillId, { compacted = false, sourceLabel = "", player = null, isEnv = false } = {}) {
+	const meta = getSkillDisplayMeta(skillId, player);
 	const badges = [];
-	if (sourceLabel) badges.push(el("span", { class: "fh-sk-badge src", text: sourceLabel }));
+	if (sourceLabel) badges.push(el("span", { class: `fh-sk-badge ${isEnv ? "env" : "src"}`, text: sourceLabel }));
 	if (meta.isInteractive) badges.push(el("span", { class: "fh-sk-badge active", text: "主动" }));
 	else if (meta.isLocked) badges.push(el("span", { class: "fh-sk-badge locked", text: "锁定" }));
 	else badges.push(el("span", { class: "fh-sk-badge passive", text: "被动" }));
@@ -688,7 +719,7 @@ function renderSkillInspectCard(skillId, { compacted = false, sourceLabel = "" }
 	if (meta.isAwaken) badges.push(el("span", { class: "fh-sk-badge limited", text: "觉醒" }));
 	if (compacted) badges.push(el("span", { class: "fh-sk-badge tucked", text: "已收纳" }));
 
-	return el("div", { class: `fh-sk-card${compacted ? " tucked" : ""}` }, [el("div", { class: "fh-sk-head" }, [el("strong", { class: "fh-sk-name", text: meta.name }), el("div", { class: "fh-sk-badges" }, badges)]), el("div", { class: "fh-sk-desc", text: meta.info })]);
+	return el("div", { class: `fh-sk-card${compacted ? " tucked" : ""}${isEnv ? " env" : ""}` }, [el("div", { class: "fh-sk-head" }, [el("strong", { class: "fh-sk-name", text: meta.name }), el("div", { class: "fh-sk-badges" }, badges)]), el("div", { class: "fh-sk-desc", text: meta.info })]);
 }
 
 /** 分类整理我方当前全部有效技能 */
@@ -810,9 +841,9 @@ function openBattleGearModal(run) {
 			return filtered.length;
 		};
 		let shown = 0;
-		shown += appendGroup("主将自带技能（常驻技能栏）", general);
-		shown += appendGroup("将灵招牌技与主动宝物（常驻技能栏）", spiritAndActive);
-		shown += appendGroup(isCompactPassiveSkillsEnabled() ? "已收纳的纯被动宝物 · 套装 · 装备 · 属性技（全部正常生效）" : "纯被动宝物 · 套装 · 装备 · 属性技（当前已展开）", tuckedPassives);
+		shown += appendGroup("主将技能", general);
+		shown += appendGroup("将灵与主动宝物", spiritAndActive);
+		shown += appendGroup("被动宝物 · 套装 · 装备", tuckedPassives);
 		if (!shown) {
 			content.appendChild(el("div", { class: "fh-muted", text: keyword ? "未找到匹配的技能，请尝试其他关键词。" : "暂无可展示的技能。" }));
 		}
@@ -881,6 +912,72 @@ function openBattleGearModal(run) {
 	}
 
 	function renderEnemiesTab() {
+		// 1. 当前境域环境与场景规则总览卡（优先读取 _status.fhBattleEnv，缺省按 run 兜底）
+		const fallbackRealm = REALM_MAP[run?.currentRealmId];
+		const battleEnv =
+			_status.fhBattleEnv ||
+			(fallbackRealm
+				? {
+						realmName: fallbackRealm.name,
+						plaque: fallbackRealm.plaque || "",
+						floor: run?.floor || 1,
+						isHighTier: false,
+						tierLabel: "境域环境",
+						envDesc: fallbackRealm.lowDesc || "",
+						teamSkillDetails: [],
+						teamSkillsNote: "",
+						bingjinRound: BINGJIN_ROUND,
+						maxPublicShuffles: MAX_PUBLIC_SHUFFLES,
+					}
+				: null);
+		const roundNow = game.roundNumber || 0;
+		const shuffleNow = game.shuffleNumber || 0;
+		const bingjinActive = roundNow > BINGJIN_ROUND;
+		if (battleEnv) {
+			const teamSkillTexts = (battleEnv.teamSkillDetails || []).map(sd => `${sd.name} ${sd.desc}`);
+			if (matchQuery(battleEnv.realmName, battleEnv.plaque, battleEnv.envDesc, battleEnv.teamSkillsNote, "境域", "环境", "兵尽", "洗牌", ...teamSkillTexts)) {
+				content.appendChild(
+					el("div", { class: "fh-side-card fh-env-rule-box", style: { marginBottom: "8px" } }, [
+						el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "6px", alignItems: "center" } }, [
+							el("strong", {
+								text: `当前境域环境 · ${battleEnv.realmName}${battleEnv.plaque ? `（${battleEnv.plaque}）` : ""}`,
+								style: { color: "#fde68a", fontSize: "12.5px" },
+							}),
+							el("span", {
+								class: "fh-tag xs",
+								text: `第 ${battleEnv.floor} 层 · ${battleEnv.tierLabel || "境域环境"}`,
+								style: {
+									color: battleEnv.isHighTier ? "#fca5a5" : "#93c5fd",
+									borderColor: battleEnv.isHighTier ? "rgba(248,113,113,0.55)" : "rgba(147,197,253,0.45)",
+								},
+							}),
+						]),
+						battleEnv.envDesc ? el("div", { style: { marginTop: "4px", fontSize: "12px", color: "#e5d7be", lineHeight: "1.45" }, text: battleEnv.envDesc }) : null,
+						battleEnv.teamSkillsNote ? el("div", { class: "fh-muted", style: { marginTop: "3px", fontSize: "11.5px" }, text: battleEnv.teamSkillsNote }) : null,
+						battleEnv.teamSkillDetails?.length
+							? el(
+									"div",
+									{ style: { marginTop: "6px", paddingTop: "6px", borderTop: "1px dashed rgba(251,191,36,0.3)", display: "flex", flexDirection: "column", gap: "3px" } },
+									battleEnv.teamSkillDetails.map(sd =>
+										el("div", { style: { fontSize: "11.5px", lineHeight: "1.45", color: "#fde68a" }, text: `• 全队环境技【${sd.name}】：${stripHtmlToText(sd.desc)}` })
+									)
+								)
+							: null,
+						battleEnv.adaptiveInfo?.active
+							? el("div", {
+									style: { marginTop: "4px", fontSize: "11.5px", color: "#fbbf24" },
+									text: `⚖ 将灵威压（战力分 ${battleEnv.adaptiveInfo.score}）：敌方血量 +${battleEnv.adaptiveInfo.hpBonusPct}%${battleEnv.adaptiveInfo.extraArmor > 0 ? ` / +${battleEnv.adaptiveInfo.extraArmor}甲` : ""}${battleEnv.adaptiveInfo.extraStartDraw > 0 ? ` / +${battleEnv.adaptiveInfo.extraStartDraw}起手牌` : ""}`,
+								})
+							: null,
+						el("div", {
+							style: { marginTop: "5px", fontSize: "11.5px", color: bingjinActive ? "#fca5a5" : "#fdba74" },
+							text: `场景技【兵尽】：超过 ${BINGJIN_ROUND} 轮每回合结束失 1 体力（当前第 ${roundNow} 轮${bingjinActive ? " · 已生效！" : ""}） ｜ 洗牌 ${shuffleNow}/${MAX_PUBLIC_SHUFFLES} 次`,
+						}),
+					])
+				);
+			}
+		}
+
 		const deckSum = _status.fhEnemyDeckSummary;
 		if (deckSum) {
 			content.appendChild(
@@ -902,23 +999,35 @@ function openBattleGearModal(run) {
 			const seatNum = p.getSeatNum?.() || 0;
 			const seatTag = seatNum > 0 ? `${seatNum}号位${!isAlly && meSeat > 1 ? (seatNum === 1 ? "·先手" : seatNum < meSeat ? "·先动" : "·后动") : ""} · ` : "";
 			const roleTag = isAlly ? "友方副将" : p._fhIsBoss ? "首领" : "敌将";
-			const skList = [...new Set(Array.isArray(p.skills) ? p.skills : [])].filter(sk => sk !== "fh_bingjin" && sk !== "fh_enemy_tactics" && lib.skill?.[sk] && !lib.skill[sk].sub);
-			const metas = skList.map(getSkillDisplayMeta);
-			const hitSelf = matchQuery(name, roleTag);
-			const matchedMetas = hitSelf ? metas : metas.filter(m => matchQuery(m.name, m.info, m.id));
-			if (!hitSelf && !matchedMetas.length) continue;
+			// 顶部环境总览已展示【兵尽】与【境域环境】，个体卡片聚焦展示该角色自身生效的环境技能与固有技能
+			const skList = [...new Set(Array.isArray(p.skills) ? p.skills : [])].filter(sk => sk !== "fh_bingjin" && sk !== "fh_realm_env" && sk !== "fh_enemy_tactics" && lib.skill?.[sk] && !lib.skill[sk].sub);
+			const entries = skList
+				.map(sk => ({
+					id: sk,
+					meta: getSkillDisplayMeta(sk, p),
+					cls: classifyHudEnemySkill(sk, p, isAlly),
+				}))
+				.sort((a, b) => a.cls.priority - b.cls.priority);
+			const hitSelf = matchQuery(name, roleTag, p._fhVariantNote || "");
+			const matchedEntries = hitSelf ? entries : entries.filter(e => matchQuery(e.meta.name, e.meta.info, e.id, e.cls.label));
+			if (!hitSelf && !matchedEntries.length) continue;
 			shown++;
 			const handNum = typeof p.countCards === "function" ? p.countCards("h") : 0;
 			const equips = typeof p.getCards === "function" ? p.getCards("e").map(c => lib.translate?.[c.name] || c.name) : [];
+			const envCount = entries.filter(e => e.cls.isEnv).length;
 			content.appendChild(
 				el("div", { class: `fh-side-card fh-enemy-card${isDead ? " dead" : ""}` }, [
-					el("div", { class: "fh-sk-head" }, [el("strong", { text: `${name}（${seatTag}${roleTag}${isDead ? " · 已阵亡" : ""}）`, style: { color: isAlly ? "#86efac" : p._fhIsBoss ? "#fca5a5" : "#fde68a" } }), el("span", { class: "fh-muted", text: `体力 ${p.hp}/${p.maxHp}${p.hujia ? ` +${p.hujia}甲` : ""} · 手牌 ${handNum}` })]),
+					el("div", { class: "fh-sk-head" }, [
+						el("strong", { text: `${name}（${seatTag}${roleTag}${isDead ? " · 已阵亡" : ""}）`, style: { color: isAlly ? "#86efac" : p._fhIsBoss ? "#fca5a5" : "#fde68a" } }),
+						el("span", { class: "fh-muted", text: `体力 ${p.hp}/${p.maxHp}${p.hujia ? ` +${p.hujia}甲` : ""} · 手牌 ${handNum}${!isAlly && envCount > 0 ? ` · 环境技 ${envCount}` : ""}` }),
+					]),
 					equips.length ? el("div", { class: "fh-muted", style: { marginTop: "2px", color: "#93c5fd" }, text: `装备：${equips.join("、")}` }) : null,
-					matchedMetas.length
+					p._fhVariantNote ? el("div", { style: { marginTop: "2px", fontSize: "11.5px", color: "#d8b4fe" }, text: `⚠ ${p._fhVariantNote}` }) : null,
+					matchedEntries.length
 						? el(
 								"div",
 								{ class: "fh-sk-grid compact", style: { marginTop: "6px" } },
-								matchedMetas.map(m => renderSkillInspectCard(m.id))
+								matchedEntries.map(e => renderSkillInspectCard(e.id, { sourceLabel: e.cls.label, player: p, isEnv: e.cls.isEnv }))
 							)
 						: el("div", { class: "fh-muted", style: { marginTop: "4px" }, text: "无额外可见技能" }),
 				])
@@ -940,10 +1049,8 @@ function openBattleGearModal(run) {
 	renderTab();
 
 	const toolbar = el("div", { class: "fh-inspect-toolbar" }, [searchInput, toggleBtn, autoTriggerBtn]);
-	const subtitle = isDisableCountdownEnabled() ? "烽火连天已禁用出牌倒计时，可随时安心查阅全部技能、宝物与敌方情报。" : "可查阅全部技能、宝物与敌方情报，并实时切换被动技能收纳状态。";
 	openModal({
 		title: "本场技能与宝物速查",
-		subtitle,
 		body: [toolbar, el("div", { class: "fh-tabs" }, [tabSkills, tabGear, tabEnemies]), content],
 	});
 }

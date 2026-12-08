@@ -29,6 +29,8 @@ export function createDefaultGrowth() {
 			legendForged: 0,
 		},
 		equipBag: [], // [{ uid, templateId, slot, quality, affixes: [{ id, tier, value }], createdAt }]
+		favoriteSpirits: [], // 收藏的将灵 ID 列表（入口与家园优先置顶展示）
+		lastSpiritId: "", // 上次选中的出战将灵 ID（进入开局向导自动回显）
 		enableGrowthInBattle: true, // 关闭可进行无属性/无装备的纯净挑战
 		sandboxMode: false, // 沙盒自由养成一键开关（免材料满级/全解锁/自由锻造洗练）
 	};
@@ -105,6 +107,8 @@ export function loadMeta() {
 				spirits: pg.spirits && typeof pg.spirits === "object" ? pg.spirits : {},
 				forge: { ...defGrowth.forge, ...(pg.forge || {}) },
 				equipBag: Array.isArray(pg.equipBag) ? pg.equipBag : [],
+				favoriteSpirits: Array.isArray(pg.favoriteSpirits) ? [...new Set(pg.favoriteSpirits.filter(id => typeof id === "string" && id && id !== "none"))] : [],
+				lastSpiritId: typeof pg.lastSpiritId === "string" ? pg.lastSpiritId : "",
 				enableGrowthInBattle: pg.enableGrowthInBattle !== false,
 				sandboxMode: !!pg.sandboxMode,
 			},

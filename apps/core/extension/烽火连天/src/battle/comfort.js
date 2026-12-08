@@ -25,7 +25,7 @@ const COMPACT_EXACT_IDS = new Set(["fh_bingjin", "fh_private_pile", "fh_equip_af
 const savedConfig = new Map();
 /** 已改写 nopop 的技能原始状态快照 */
 const savedSkillNopop = new Map();
-/** 已改写 silent/popup/content 以自动发动的纯自动烽火技能快照 */
+/** 已改写 silent/direct/content 以自动发动的纯自动烽火技能快照 */
 const savedSkillAutoTrigger = new Map();
 /** 检测技能 content 是否含玩家交互选择（含交互者保留显式触发提示，不静默自动） */
 const INTERACTIVE_CONTENT_RE = /\bchoose(?:Target|Card|Control|Button|Bool|ToDiscard|CardTarget|PlayerCard|ToMove|ToCompare|ToGive|ToGuanxing)\b/;
@@ -97,14 +97,14 @@ export function restoreAllAutoTriggerSkills() {
 		if (!info) continue;
 		if (entry.hadSilent) info.silent = entry.silent;
 		else delete info.silent;
-		if (entry.hadPopup) info.popup = entry.popup;
-		else delete info.popup;
+		if (entry.hadDirect) info.direct = entry.direct;
+		else delete info.direct;
 		info.content = entry.content;
 	}
 	savedSkillAutoTrigger.clear();
 }
 
-/** 同步所有无选择烽火锁定技的自动发动状态（设为 silent+popup:false 消除 arrangeTrigger 弹窗，并保留 logSkill 战报） */
+/** 同步所有无选择烽火锁定技的自动发动状态（设为 silent+direct 消除 arrangeTrigger 弹窗并避免 popup:false 导致千幻聆音隐藏技能） */
 export function syncAutoTriggerPassiveSkills(enabled = isAutoTriggerPassiveSkillsEnabled()) {
 	const flag = Boolean(enabled);
 	_status.fhAutoTriggerPassiveSkills = flag;
@@ -121,12 +121,12 @@ export function syncAutoTriggerPassiveSkills(enabled = isAutoTriggerPassiveSkill
 		savedSkillAutoTrigger.set(skillId, {
 			hadSilent: Object.prototype.hasOwnProperty.call(info, "silent"),
 			silent: info.silent,
-			hadPopup: Object.prototype.hasOwnProperty.call(info, "popup"),
-			popup: info.popup,
+			hadDirect: Object.prototype.hasOwnProperty.call(info, "direct"),
+			direct: info.direct,
 			content: origContent,
 		});
 		info.silent = true;
-		info.popup = false;
+		info.direct = true;
 		if (needsLog) {
 			const wrappedContent = async function fhAutoLogContent(event, trigger, player) {
 				try {
@@ -919,6 +919,8 @@ export function applyFenghuoBattleComfortPatches() {
 	// 仅改写内存态 lib.config，绝不调用 game.saveConfig 污染其他模式
 	rememberConfig("fold_card", true);
 	rememberConfig("extension_十周年UI_handFoldMin", String(density.decadeFoldMin));
+	// 启用千幻聆音对局动态技能展示，使查看敌方将领时完整显示本场挂载的境域环境技能（战后自动还原）
+	rememberConfig("qhly_skillingame", true);
 	if (noCountdown) {
 		rememberConfig("extension_十周年UI_jindutiaoYangshi", "0");
 		// 自用美化子弹窗（观星/拆顺/拼点/魄袭/五谷）按 jindutiaoST / 2 秒绘制红条，给 24 小时避免 30s 倒数视觉干扰

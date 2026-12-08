@@ -1,7 +1,7 @@
 // 将灵家园：57 将灵培养（升级/品质进化/SA·SS·SSA 升阶/转生）、五维属性加点（含 4500 预设）与家园锻造室（3 炉/200 暴击保底/分解/洗练锁词条刷双红）
 import { GRADE_ORDER, SPIRIT_ATTR_DEFS, SPIRIT_ATTR_PRESETS, SPIRIT_GRADE_META, SPIRIT_MAP, SPIRIT_QUALITY_MAP, SPIRIT_QUALITY_TIERS, SPIRIT_STAGE_META, SPIRITS } from "../data/spirits.js";
 import { AFFIX_TIER_META, EQUIP_QUALITY_META, EQUIP_SLOT_MAP, EQUIP_SLOTS, FORGE_CRIT_THRESHOLD, FORGE_FURNACES, formatEquipAffix, SPIRIT_EQUIP_MAP } from "../data/spiritEquips.js";
-import { adjustSpiritAttr, applySpiritAttrPreset, ascendSpiritStage, canSpiritWearEquip, dismantleSelectedEquips, dismantleSpiritEquip, dismantleUnusedByQuality, ensureGrowth, equipItemOnSpirit, evolveSpiritQuality, exchangePickToken, findEquipOwner, forgeSpiritEquip, getCurrentFurnace, getLevelUpCost, getQualityLevelCap, getQualityTierIndex, getSpentAttrPoints, getSpiritSkillProb, getSpiritSkillText, getSpiritStageBadge, getSpiritState, getTotalAttrPoints, isSandboxGrowth, maxOutAllSpiritsInSandbox, maxOutSpiritInSandbox, PICK_TOKEN_LINGYUN_COST, previewDismantleUnused, rebirthSpirit, reforgeEquipAffixes, resetSpiritAttrs, RESOURCE_META, unequipSlotOnSpirit, upgradeSpiritLevel } from "../core/spiritGrowth.js";
+import { adjustSpiritAttr, applySpiritAttrPreset, ascendSpiritStage, canSpiritWearEquip, dismantleSelectedEquips, dismantleSpiritEquip, dismantleUnusedByQuality, ensureGrowth, equipItemOnSpirit, evolveSpiritQuality, exchangePickToken, findEquipOwner, forgeSpiritEquip, getCurrentFurnace, getDefaultSelectedSpiritId, getFavoriteSpiritIds, getLevelUpCost, getQualityLevelCap, getQualityTierIndex, getSpentAttrPoints, getSpiritSkillProb, getSpiritSkillText, getSpiritStageBadge, getSpiritState, getTotalAttrPoints, isSandboxGrowth, isSpiritFavorite, maxOutAllSpiritsInSandbox, maxOutSpiritInSandbox, PICK_TOKEN_LINGYUN_COST, previewDismantleUnused, rebirthSpirit, reforgeEquipAffixes, resetSpiritAttrs, RESOURCE_META, setLastSelectedSpirit, sortSpiritsByGrowth, toggleSpiritFavorite, unequipSlotOnSpirit, upgradeSpiritLevel } from "../core/spiritGrowth.js";
 import { loadMeta, saveMeta } from "../core/storage.js";
 import { resolveFirstArtUrl, SCENE_ART } from "./art.js";
 import { el, openModal, renderAvatar, renderEquipIcon, showToast } from "./components.js";
@@ -29,16 +29,17 @@ const RATING_LABELS = [
 ];
 
 /** 打开「将灵养成与家园锻造室」弹窗 */
-export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTab = "train", onChanged = null } = {}) {
+export function openSpiritWorkshopModal({ initialSpiritId = "", initialTab = "train", onChanged = null } = {}) {
 	const meta = loadMeta();
 	const growth = ensureGrowth(meta);
 	let activeTab = initialTab; // "train" | "attr" | "forge"
-	let gradeFilter = "ALL";
+	let gradeFilter = "ALL"; // "ALL" | "FAV" | "S" | "A" | "B" | "C" | "D" | "E"
 	let searchText = "";
 	let bagSlotFilter = "all";
 	let batchDismantleMode = false;
 	const batchSelectedUids = new Set();
-	let selectedId = initialSpiritId && initialSpiritId !== "none" && SPIRIT_MAP[initialSpiritId] ? initialSpiritId : "caoying";
+	const fallbackSpiritId = getDefaultSelectedSpiritId(meta);
+	let selectedId = initialSpiritId && initialSpiritId !== "none" && SPIRIT_MAP[initialSpiritId] ? initialSpiritId : fallbackSpiritId !== "none" && SPIRIT_MAP[fallbackSpiritId] ? fallbackSpiritId : "caoying";
 	const lockMap = {}; // [equipUid]: lockIndex (-1 | 0 | 1)
 
 	const wrap = el("div", { class: "fh-ws-wrap" });
@@ -63,7 +64,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 				onClick,
 			},
 			[
-				el("div", { class: "fh-row", style: { alignItems: "flex-start", gap: "10px" } }, [renderEquipIcon(eq.templateId, eq.quality, eq.slot, 44), el("div", { style: { flex: "1", minWidth: "0" } }, [el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "4px" } }, [el("strong", { text: `${tpl.name}${tpl.estimated ? "*" : ""}`, style: { color: qm.color, fontSize: "13px" } }), el("div", { class: "fh-row", style: { gap: "4px" } }, [isDoubleRed ? el("span", { class: "fh-tag xs", text: "双红", style: { color: "#fecaca", borderColor: "#f87171", background: "rgba(185,28,28,0.45)" } }) : null, el("span", { class: "fh-tag xs", text: `${qm.label}·${sm?.label || ""}`, style: { color: qm.color, borderColor: qm.border } }), ownerName ? el("span", { class: "fh-tag xs", text: `穿戴:${ownerName}`, style: { color: "#86efac" } }) : null])]), el("div", { style: { fontSize: "11.5px", color: "#ede2cc", marginTop: "3px" }, text: tpl.desc })])]),
+				el("div", { class: "fh-row", style: { alignItems: "flex-start", gap: "10px" } }, [renderEquipIcon(eq.templateId, eq.quality, eq.slot, 44), el("div", { style: { flex: "1", minWidth: "0" } }, [el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "4px" } }, [el("strong", { text: tpl.name, style: { color: qm.color, fontSize: "13px" } }), el("div", { class: "fh-row", style: { gap: "4px" } }, [isDoubleRed ? el("span", { class: "fh-tag xs", text: "双红", style: { color: "#fecaca", borderColor: "#f87171", background: "rgba(185,28,28,0.45)" } }) : null, el("span", { class: "fh-tag xs", text: `${qm.label}·${sm?.label || ""}`, style: { color: qm.color, borderColor: qm.border } }), ownerName ? el("span", { class: "fh-tag xs", text: `穿戴:${ownerName}`, style: { color: "#86efac" } }) : null])]), el("div", { style: { fontSize: "11.5px", color: "#ede2cc", marginTop: "3px" }, text: tpl.desc })])]),
 				eq.affixes?.length
 					? el(
 							"div",
@@ -157,7 +158,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 		renderSub();
 		subRef = openModal({
 			title: `为 ${def.name} 选择【${sm.label}】`,
-			subtitle: "单件装备不可多将灵共用；穿戴已装备物品时会自动从原将灵卸下；闲置装备可直接原地分解。",
+			subtitle: "",
 			body: sub,
 			footer: st.equipUids?.[slot]
 				? el("button", {
@@ -175,15 +176,22 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 	}
 
 	function renderSpiritSidebar() {
-		const list = SPIRITS.filter(s => {
-			if (s.id === "none") return false;
-			if (gradeFilter !== "ALL" && s.grade !== gradeFilter) return false;
-			if (searchText.trim()) {
-				const q = searchText.trim().toLowerCase();
-				return s.shortName.toLowerCase().includes(q) || s.sk1Name.toLowerCase().includes(q) || s.sk2Name.toLowerCase().includes(q) || s.role.toLowerCase().includes(q);
-			}
-			return true;
-		});
+		const favIds = getFavoriteSpiritIds(meta);
+		const favSet = new Set(favIds);
+		const list = sortSpiritsByGrowth(
+			meta,
+			SPIRITS.filter(s => {
+				if (s.id === "none") return false;
+				if (gradeFilter === "FAV" && !favSet.has(s.id)) return false;
+				if (gradeFilter !== "ALL" && gradeFilter !== "FAV" && s.grade !== gradeFilter) return false;
+				if (searchText.trim()) {
+					const q = searchText.trim().toLowerCase();
+					return s.shortName.toLowerCase().includes(q) || s.sk1Name.toLowerCase().includes(q) || s.sk2Name.toLowerCase().includes(q) || s.role.toLowerCase().includes(q);
+				}
+				return true;
+			}),
+			{ favoritesFirst: true, keepNoneLast: true }
+		);
 
 		const searchInput = el("input", {
 			class: "fh-input",
@@ -202,13 +210,13 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 		});
 
 		const filterRow = el("div", { class: "fh-ws-grade-row" }, [
-			...["ALL", ...GRADE_ORDER].map(g => {
-				const cnt = g === "ALL" ? 57 : SPIRITS.filter(s => s.id !== "none" && s.grade === g).length;
+			...["ALL", "FAV", ...GRADE_ORDER].map(g => {
+				const cnt = g === "ALL" ? 57 : g === "FAV" ? favIds.length : SPIRITS.filter(s => s.id !== "none" && s.grade === g).length;
 				const gm = SPIRIT_GRADE_META[g];
 				return el("button", {
 					class: `fh-tab xs${gradeFilter === g ? " active" : ""}`,
-					style: gradeFilter === g ? undefined : { color: gm?.color || "#e5d8be" },
-					text: g === "ALL" ? `全(${cnt})` : `${g}(${cnt})`,
+					style: gradeFilter === g ? undefined : { color: g === "FAV" ? "#fbbf24" : gm?.color || "#e5d8be" },
+					text: g === "ALL" ? `全(${cnt})` : g === "FAV" ? `★(${cnt})` : `${g}(${cnt})`,
 					onClick: () => {
 						gradeFilter = g;
 						render();
@@ -220,24 +228,55 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 		const items = el(
 			"div",
 			{ class: "fh-ws-list" },
-			list.map(sp => {
-				const st = getSpiritState(meta, sp.id);
-				const gm = SPIRIT_GRADE_META[sp.grade];
-				const qm = SPIRIT_QUALITY_MAP[st.quality] || SPIRIT_QUALITY_TIERS[0];
-				const eqCnt = Object.values(st.equipUids || {}).filter(Boolean).length;
-				return el(
-					"div",
-					{
-						class: `fh-ws-item${selectedId === sp.id ? " active" : ""}`,
-						style: { borderLeftColor: qm.color },
-						onClick: () => {
-							selectedId = sp.id;
-							render();
-						},
-					},
-					[renderAvatar(sp.avatar, sp.shortName, false, { spiritId: sp.id, borderColor: qm.color }), el("div", { style: { flex: "1", minWidth: "0" } }, [el("div", { class: "fh-row-between", style: { gap: "4px" } }, [el("strong", { text: sp.shortName, style: { fontSize: "12.5px", color: selectedId === sp.id ? "#fde68a" : "#f5ebd6", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }), el("span", { class: "fh-tag xs", text: getSpiritStageBadge(sp, st), style: { color: gm.color, borderColor: gm.border } })]), el("div", { class: "fh-muted", style: { fontSize: "10.5px", marginTop: "2px" }, text: `Lv.${st.level}/${sp.maxLevel} · ${qm.label}${eqCnt ? ` · 装${eqCnt}/3` : ""}` })])]
-				);
-			})
+			list.length
+				? list.map(sp => {
+						const st = getSpiritState(meta, sp.id);
+						const gm = SPIRIT_GRADE_META[sp.grade];
+						const qm = SPIRIT_QUALITY_MAP[st.quality] || SPIRIT_QUALITY_TIERS[0];
+						const eqCnt = Object.values(st.equipUids || {}).filter(Boolean).length;
+						const fav = favSet.has(sp.id);
+						return el(
+							"div",
+							{
+								class: `fh-ws-item${selectedId === sp.id ? " active" : ""}`,
+								style: { borderLeftColor: qm.color },
+								onClick: () => {
+									selectedId = sp.id;
+									render();
+								},
+							},
+							[
+								renderAvatar(sp.avatar, sp.shortName, false, { spiritId: sp.id, borderColor: qm.color }),
+								el("div", { style: { flex: "1", minWidth: "0" } }, [
+									el("div", { class: "fh-row-between", style: { gap: "4px" } }, [
+										el("strong", { text: sp.shortName, style: { fontSize: "12.5px", color: selectedId === sp.id ? "#fde68a" : "#f5ebd6", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }),
+										el("div", { class: "fh-row", style: { gap: "3px", flexShrink: "0" } }, [
+											el("span", { class: "fh-tag xs", text: getSpiritStageBadge(sp, st), style: { color: gm.color, borderColor: gm.border } }),
+											el("button", {
+												class: `fh-fav-star-btn${fav ? " active" : ""}`,
+												style: { width: "18px", height: "18px", fontSize: "11px" },
+												title: fav ? "取消收藏" : "收藏此将灵",
+												text: fav ? "★" : "☆",
+												onClick: e => {
+													e.stopPropagation();
+													const res = toggleSpiritFavorite(meta, sp.id);
+													if (res.msg) showToast(res.msg);
+													notify();
+													render();
+												},
+											}),
+										]),
+									]),
+									el("div", {
+										class: "fh-muted",
+										style: { fontSize: "10.5px", marginTop: "2px", color: st.level > 1 ? "#fde68a" : undefined },
+										text: `Lv.${st.level}/${sp.maxLevel} · ${qm.label}${eqCnt ? ` · 装${eqCnt}/3` : ""}`,
+									}),
+								]),
+							]
+						);
+					})
+				: [el("div", { class: "fh-muted", style: { padding: "14px 8px", textAlign: "center", fontSize: "11.5px" }, text: gradeFilter === "FAV" ? "暂无收藏将灵，点任意将灵旁的 ☆ 即可收藏" : "无匹配将灵" })]
 		);
 
 		return el("div", { class: "fh-ws-side" }, [searchInput, filterRow, items]);
@@ -264,6 +303,19 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 			el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "10px" } }, [
 				el("div", { class: "fh-row", style: { gap: "12px" } }, [renderAvatar(sp.avatar, sp.shortName, true, { spiritId: sp.id, borderColor: qm.color }), el("div", {}, [el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [el("strong", { text: sp.name, style: { fontSize: "17px", color: "#fde68a" } }), el("span", { class: "fh-tag", text: `${badge}`, style: { color: gm.color, background: gm.bg, borderColor: gm.border } }), el("span", { class: "fh-tag", text: qm.label, style: { color: qm.color, borderColor: qm.border } }), st.rebirths ? el("span", { class: "fh-tag", text: `转生×${st.rebirths}`, style: { color: "#86efac" } }) : null]), el("div", { class: "fh-muted", style: { marginTop: "4px" }, text: `定位：${sp.role} ｜ 等级：Lv.${st.level} / ${sp.maxLevel}（当前品质上限 Lv.${cap}）` }), el("div", { class: "fh-ws-prog-bar", style: { marginTop: "6px" } }, [el("div", { class: "fh-ws-prog-fill", style: { width: `${Math.round((st.level / Math.max(1, sp.maxLevel)) * 100)}%`, background: qm.color } })])])]),
 				el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [
+					(() => {
+						const fav = isSpiritFavorite(meta, sp.id);
+						return el("button", {
+							class: `fh-btn sm fh-fav-btn${fav ? " is-fav" : ""}`,
+							text: fav ? "★ 已收藏" : "☆ 收藏",
+							onClick: () => {
+								const res = toggleSpiritFavorite(meta, sp.id);
+								if (res.msg) showToast(res.msg);
+								notify();
+								render();
+							},
+						});
+					})(),
 					sandbox
 						? el("button", {
 								class: "fh-btn sm primary",
@@ -278,10 +330,11 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 						: null,
 					el("button", {
 						class: "fh-btn sm",
-						text: "设为默认预览",
+						text: "设为出战将灵",
 						onClick: () => {
+							setLastSelectedSpirit(meta, sp.id);
 							notify();
-							showToast(`已选中 ${sp.name}`);
+							showToast(`已设为出战将灵：${sp.name}`);
 						},
 					}),
 				]),
@@ -397,7 +450,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 
 		// 3 格装备槽
 		const equipRow = el("div", { class: "fh-side-card" }, [
-			el("div", { class: "fh-side-title" }, [el("span", { text: "将灵装备栏（武器 / 防具 / 宝物）" }), el("span", { class: "fh-muted", text: "S→稀有 ｜ SA→史诗 ｜ SS/SSA→传说（沙盒不限）" })]),
+			el("div", { class: "fh-side-title" }, [el("span", { text: "将灵装备栏" }), el("span", { class: "fh-muted", text: "S 稀有 · SA 史诗 · SS+ 传说" })]),
 			el(
 				"div",
 				{ class: "fh-ws-slot-grid" },
@@ -438,7 +491,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 		return el("div", { class: "fh-ws-detail" }, [
 			el("div", { class: "fh-side-card" }, [
 				el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "8px" } }, [
-					el("div", {}, [el("strong", { text: `${sp.name} · 五维属性加点`, style: { fontSize: "16px", color: "#fde68a" } }), el("div", { class: "fh-muted", text: `已分配 ${spent} / ${total} 点（剩余 ${remain} 点） · 升级/转生/通关均可增加点数 · 随时免费洗点` })]),
+					el("div", {}, [el("strong", { text: `${sp.name} · 五维属性加点`, style: { fontSize: "16px", color: "#fde68a" } }), el("div", { class: "fh-muted", text: `已分配 ${spent} / ${total} 点（剩余 ${remain} 点）` })]),
 					el("button", {
 						class: "fh-btn sm danger",
 						disabled: spent === 0,
@@ -590,7 +643,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 			el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "8px" } }, [
 				el("div", {}, [
 					el("strong", { text: "♻ 装备分解工作台", style: { color: "#fca5a5", fontSize: "13.5px" } }),
-					el("span", { class: "fh-muted", style: { marginLeft: "8px", fontSize: "11.5px" }, text: "分解返还对应锻造材料并累积传说暴击值（普通+4 / 稀有+12 / 史诗+30 / 传说+65）" }),
+					el("span", { class: "fh-muted", style: { marginLeft: "8px", fontSize: "11.5px" }, text: "普通+4 · 稀有+12 · 史诗+30 · 传说+65 暴击值" }),
 				]),
 				el("div", { class: "fh-row", style: { gap: "6px", flexWrap: "wrap" } }, [
 					el("button", {
@@ -702,7 +755,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 		]);
 
 		const bagBody = !filtered.length
-			? el("div", { class: "fh-side-card fh-muted", text: "装备仓库为空，点击上方锻造炉打造装备吧！（注：带 * 号装备为参照原版体系补齐的 BWIKI 未收录过渡名称）" })
+			? el("div", { class: "fh-side-card fh-muted", text: "装备仓库为空，可点击上方锻造炉打造装备。" })
 			: el(
 					"div",
 					{ class: "fh-card-grid wide" },
@@ -731,7 +784,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 							actions: batchDismantleMode
 								? [
 										ownerId
-											? el("span", { class: "fh-muted", style: { fontSize: "11px" }, text: `已穿戴于 ${SPIRIT_MAP[ownerId]?.shortName || "将灵"}（卸下后可批量分解）` })
+											? el("span", { class: "fh-muted", style: { fontSize: "11px" }, text: `已穿戴于 ${SPIRIT_MAP[ownerId]?.shortName || "将灵"}` })
 											: el("button", {
 													class: `fh-btn xs ${isBatchPicked ? "danger" : "ghost"}`,
 													text: isBatchPicked ? "☑ 已选中分解" : `☐ 勾选分解 (+${qm.dismantleMat}${matShort}/+${qm.dismantleCrit}暴)`,
@@ -925,7 +978,6 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 	render();
 	openModal({
 		title: iconText("spirit", "将灵家园 · 养成与锻造室", { size: 18, color: "#fbbf24" }),
-		subtitle: "完整收录 BWIKI 57 个将灵（98 个技能）、五维属性加点与 24 件将灵装备（支持正常通关养成 & 沙盒自由养成）",
 		sceneBg: resolveFirstArtUrl(SCENE_ART.workshop),
 		extraClass: "fh-modal-workshop",
 		body: wrap,

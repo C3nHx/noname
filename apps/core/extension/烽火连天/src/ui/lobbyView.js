@@ -3,10 +3,10 @@ import { game } from "noname";
 import { DIFFICULTIES, DIFFICULTY_ORDER } from "../constants.js";
 import { STARTER_DECKS } from "../data/decks.js";
 import { REALM_MAP } from "../data/realms.js";
-import { GRADE_ORDER, SPIRIT_GRADE_META, SPIRIT_QUALITY_MAP, SPIRIT_QUALITY_TIERS, SPIRITS } from "../data/spirits.js";
+import { GRADE_ORDER, SPIRIT_GRADE_META, SPIRIT_MAP, SPIRIT_QUALITY_MAP, SPIRIT_QUALITY_TIERS, SPIRITS } from "../data/spirits.js";
 import { getCharInfo, getEligibleGeneralPool, getSetStatus, sampleUnique } from "../core/helpers.js";
 import { createNewRun } from "../core/runState.js";
-import { buildSpiritSnapshot, calcAdaptiveEnemyBonus, consumePickToken, ensureGrowth, getPickTokenCount, getSpentAttrPoints, getSpiritSkillProb, getSpiritStageBadge, getSpiritState, isAdaptiveGrowthScaleEnabled, isSandboxGrowth, RESOURCE_META } from "../core/spiritGrowth.js";
+import { buildSpiritSnapshot, calcAdaptiveEnemyBonus, consumePickToken, ensureGrowth, getDefaultSelectedSpiritId, getFavoriteSpiritIds, getPickTokenCount, getSpentAttrPoints, getSpiritSkillProb, getSpiritStageBadge, getSpiritState, isAdaptiveGrowthScaleEnabled, isSandboxGrowth, RESOURCE_META, setLastSelectedSpirit, sortSpiritsByGrowth, toggleSpiritFavorite } from "../core/spiritGrowth.js";
 import { clearRun, getExtConfig, loadMeta, loadRun, saveMeta } from "../core/storage.js";
 import { resolveFirstArtUrl, SCENE_ART } from "./art.js";
 import { el, leaveFenghuoViewportMode, openGeneralPickerModal, renderAvatar, renderGeneralChip, showToast } from "./components.js";
@@ -19,8 +19,9 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 
 	let view = "home"; // "home" | "setup"
 	let selectedDiff = "easy";
-	let selectedSpirit = "caoying";
-	let spiritGradeFilter = "ALL";
+	let selectedSpirit = getDefaultSelectedSpiritId(loadMeta());
+	let spiritPickerExpanded = false; // 入口将灵列表默认折叠，避免全量 57 灵撑满首屏
+	let spiritGradeFilter = "ALL"; // "ALL" | "FAV" | "S" | "A" | "B" | "C" | "D" | "E"
 	let spiritSearch = "";
 	let candidateGenerals = sampleUnique(getEligibleGeneralPool({ isInitial: true }), 8);
 	let selectedGeneral = candidateGenerals[0] || "caocao";
@@ -45,7 +46,7 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 			root.appendChild(el("div", { class: "fh-root-bg" }, [el("img", { src: lobbyBgUrl, alt: "", onError: e => e.currentTarget.parentElement?.remove() })]));
 		}
 		const topbar = el("div", { class: "fh-topbar" }, [
-			el("div", { class: "fh-row" }, [el("strong", { style: { color: "#f7d58b", fontSize: "15px", letterSpacing: "2px" } }, [iconText("flame", "烽火连天 · 瀑雪狂风", { size: 17, color: "#fb923c" })]), el("span", { class: "fh-muted fh-hide-mobile", text: "三国杀十周年（一将成名）DBG + Roguelike PVE 复刻" })]),
+			el("div", { class: "fh-row" }, [el("strong", { style: { color: "#f7d58b", fontSize: "15px", letterSpacing: "2px" } }, [iconText("flame", "烽火连天 · 瀑雪狂风", { size: 17, color: "#fb923c" })])]),
 			el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [
 				el(
 					"button",
@@ -83,10 +84,10 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 				el("div", { class: `fh-hero${heroBg ? " has-bg" : ""}` }, [
 					heroBg ? el("img", { class: "fh-hero-img", src: heroBg, alt: "", onError: e => e.currentTarget.remove() }) : null,
 					el("div", { class: "fh-hero-inner" }, [
-						el("div", { class: "fh-hero-eyebrow", text: "一将成名 · 瀑雪狂风 · DBG ROGUELIKE" }),
+						el("div", { class: "fh-hero-eyebrow", text: "一将成名 · 瀑雪狂风" }),
 						el("h1", { text: "烽 火 连 天" }),
 						el("p", {
-							text: "蜀汉观阁令史陈寿整理《三国志》手稿时闻香入梦，踏入二十四重主题幻境。构筑私人牌堆、收集 157 件全量道具与 11 大套装、培养 57 位全量将灵与将灵装备，携手 AI 副将击破各层首领！",
+							text: "陈寿整理《三国志》手稿时闻香入梦，踏入二十四重主题幻境，率将灵与副将闯关破阵。",
 						}),
 					]),
 				])
@@ -126,7 +127,7 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 
 			body.appendChild(
 				el("div", { class: "fh-section" }, [
-					el("h2", {}, [el("span", { text: "选择挑战难度" }), el("span", { class: "fh-muted", text: "免沉香门票 · 纯碎银单机经济 · 每局结算发灵韵与锻造材料" })]),
+					el("h2", {}, [el("span", { text: "选择挑战难度" })]),
 					el(
 						"div",
 						{ class: "fh-card-grid wide" },
@@ -137,7 +138,7 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 							const diffArt = resolveFirstArtUrl(id === "hard" ? SCENE_ART.diffHard : id === "normal" ? SCENE_ART.diffNormal : SCENE_ART.diffEasy);
 							const bossOrderMode = getExtConfig("boss_turn_order", "hard");
 							const bossActsFirst = bossOrderMode === "all" || (bossOrderMode === "normal_hard" && (id === "normal" || id === "hard")) || d.bossFirst;
-							const diffDesc = bossActsFirst && !d.bossFirst ? d.desc.replace("我方 0 号位先手", "首领战敌方先手（我方中间顺位）") : d.desc;
+							const diffDesc = bossActsFirst && !d.bossFirst ? d.desc.replace("我方先手", "首领战敌方先手") : d.desc;
 							return el(
 								"div",
 								{
@@ -180,6 +181,8 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 								candidateGenerals = sampleUnique(getEligibleGeneralPool({ isInitial: true }), 8);
 								selectedGeneral = candidateGenerals[0] || "caocao";
 								rerollsLeft = 1;
+								spiritPickerExpanded = false;
+								selectedSpirit = getDefaultSelectedSpiritId(loadMeta());
 								view = "setup";
 								draw();
 							},
@@ -196,19 +199,49 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 					]),
 				])
 			);
-
-			body.appendChild(el("div", { class: "fh-section" }, [el("h2", { text: "模式特色与规则速览" }), el("div", { class: "fh-card-grid wide" }, [infoCard("spirit", "#fbbf24", "57 全量将灵 & 装备锻造", "同步 BWIKI 全部 57 个将灵（98 技能），支持升级、进化、SA/SS/SSA 升阶解锁二技能、转生、五维加点（含 4500 预设）与 24 件装备洗练双红。"), infoCard("cards", "#7dd3fc", "私人牌堆（烽火）", "玩家摸牌全部从私人牌堆随机抽取，弃牌回收至私人弃牌堆循环；可通过商人、铁匠、宝箱与消耗品增删复制锻造。"), infoCard("flag", "#fca5a5", "迷雾网格与五大建筑", "每层必刷铁匠铺、卡牌商、宝物商、招募台与宝物台，支持打劫挑战；行商遭遇离店即消失，不可回头再购；点击/悬停顶部锦旗查看本层剩余未探信息。"), infoCard("balance", "#6ee7b7", "仁义 / 残暴双倾向", "仁义降价、残暴提价但增高阶宝物率；任一数值满 100 下层必进专属【仁义境】或【残暴境】。"), infoCard("gem", "#f59e0b", "157 道具 & 11 套装", "完整收录 BWIKI 22 主动 + 95 被动 + 40 消耗道具与含「瀑雪狂风」在内的 11 大套装；替换部件不掉套装计数。"), infoCard("shield", "#c4b5fd", "AI 副将 & 点将令", "副将固定 AI 托管（含三大骑兵副将）；内置【点将令】支持开局与招募台定向点将；超过 10 轮触发【兵尽】。")])]));
 		} else {
-			// 开局向导：过滤 57 将灵 + 无将灵
-			const filteredSpirits = SPIRITS.filter(sp => {
-				if (sp.id === "none") return spiritGradeFilter === "ALL" || spiritGradeFilter === "C";
-				if (spiritGradeFilter !== "ALL" && sp.grade !== spiritGradeFilter) return false;
-				if (spiritSearch.trim()) {
-					const q = spiritSearch.trim().toLowerCase();
-					return sp.name.toLowerCase().includes(q) || sp.sk1Name.toLowerCase().includes(q) || sp.sk2Name.toLowerCase().includes(q);
-				}
-				return true;
-			});
+			// 开局向导：过滤并按「收藏置顶 + 等级降序」排序 57 将灵 + 无将灵
+			const favoriteIds = getFavoriteSpiritIds(meta);
+			const favoriteSet = new Set(favoriteIds);
+			const favoriteSpirits = sortSpiritsByGrowth(
+				meta,
+				favoriteIds.map(id => SPIRIT_MAP[id]).filter(Boolean),
+				{ favoritesFirst: true, keepNoneLast: true }
+			);
+
+			const selectedSp = SPIRIT_MAP[selectedSpirit] || SPIRITS.find(s => s.id === "caoying") || SPIRITS[0];
+			const selectedIsNone = !selectedSp || selectedSp.id === "none";
+			const selectedSt = selectedIsNone ? null : getSpiritState(meta, selectedSp.id);
+			const selectedGm = SPIRIT_GRADE_META[selectedSp?.grade] || SPIRIT_GRADE_META.C;
+			const selectedQm = selectedSt ? SPIRIT_QUALITY_MAP[selectedSt.quality] || SPIRIT_QUALITY_TIERS[0] : null;
+			const selectedEqCnt = selectedSt ? Object.values(selectedSt.equipUids || {}).filter(Boolean).length : 0;
+			const selectedAttrCnt = selectedSt ? getSpentAttrPoints(selectedSt) : 0;
+			const selectedP1 = selectedSt ? getSpiritSkillProb(selectedSp, "sk1", selectedSt) : 0;
+			const selectedFav = !selectedIsNone && favoriteSet.has(selectedSp.id);
+
+			const filteredSpirits = sortSpiritsByGrowth(
+				meta,
+				SPIRITS.filter(sp => {
+					if (spiritGradeFilter === "FAV") {
+						if (sp.id === "none" || !favoriteSet.has(sp.id)) return false;
+					} else if (sp.id === "none") {
+						if (spiritGradeFilter !== "ALL" && spiritGradeFilter !== "C") return false;
+					} else if (spiritGradeFilter !== "ALL" && sp.grade !== spiritGradeFilter) {
+						return false;
+					}
+					if (spiritSearch.trim()) {
+						const q = spiritSearch.trim().toLowerCase();
+						return (
+							sp.name.toLowerCase().includes(q) ||
+							(sp.shortName || "").toLowerCase().includes(q) ||
+							(sp.sk1Name || "").toLowerCase().includes(q) ||
+							(sp.sk2Name || "").toLowerCase().includes(q)
+						);
+					}
+					return true;
+				}),
+				{ favoritesFirst: true, keepNoneLast: true }
+			);
 
 			const searchEl = el("input", {
 				class: "fh-input",
@@ -227,10 +260,201 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 				},
 			});
 
+			const summaryBar = el(
+				"div",
+				{
+					class: "fh-spirit-summary",
+					style: selectedQm ? { borderColor: selectedQm.border } : undefined,
+					onClick: () => {
+						spiritPickerExpanded = !spiritPickerExpanded;
+						draw();
+					},
+				},
+				[
+					el("div", { class: "fh-row", style: { flex: "1", minWidth: "0", gap: "10px" } }, [
+						renderAvatar(selectedSp.avatar, selectedSp.shortName || selectedSp.name.replace("灵·", ""), false, { spiritId: selectedSp.id, borderColor: selectedQm?.color }),
+						el("div", { style: { minWidth: "0", flex: "1" } }, [
+							el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px", alignItems: "center" } }, [
+								el("strong", { text: selectedSp.name, style: { fontSize: "14px", color: "#fde68a" } }),
+								el("span", { class: "fh-tag xs", text: selectedIsNone ? "C·纯净" : getSpiritStageBadge(selectedSp, selectedSt), style: { color: selectedGm.color, borderColor: selectedGm.border } }),
+								!selectedIsNone
+									? el("span", {
+											class: `fh-tag xs fh-spirit-lv-badge${selectedSt.level > 1 ? " is-raised" : ""}`,
+											text: `Lv.${selectedSt.level}/${selectedSp.maxLevel}`,
+										})
+									: null,
+								selectedQm ? el("span", { class: "fh-tag xs", text: selectedQm.label, style: { color: selectedQm.color, borderColor: selectedQm.border } }) : null,
+								!selectedIsNone && (selectedEqCnt > 0 || selectedAttrCnt > 0)
+									? el("span", { class: "fh-tag xs", text: `加点${selectedAttrCnt} · 装${selectedEqCnt}/3`, style: { color: "#86efac", borderColor: "rgba(134,239,172,0.4)" } })
+									: null,
+							]),
+							el("div", {
+								class: "fh-muted fh-clamp-1",
+								style: { fontSize: "11.5px", marginTop: "3px" },
+								text: selectedIsNone
+									? `${selectedSp.desc}（开局 +40 碎银）`
+									: `技1「${selectedSp.sk1Name}」${selectedP1}%${selectedSp.sk2 ? (selectedSt.stage >= 1 ? ` · 已解「${selectedSp.sk2Name}」` : ` · 锁「${selectedSp.sk2Name}」`) : ""} — ${selectedSp.sk1?.tiers?.[selectedSt.quality] || selectedSp.desc}`,
+							}),
+						]),
+					]),
+					el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px", flexShrink: "0" } }, [
+						!selectedIsNone
+							? el("button", {
+									class: `fh-btn sm fh-fav-btn${selectedFav ? " is-fav" : ""}`,
+									title: selectedFav ? "取消收藏当前将灵" : "收藏当前将灵以便快速切换与置顶",
+									text: selectedFav ? "★ 已收藏" : "☆ 收藏",
+									onClick: e => {
+										e.stopPropagation();
+										const res = toggleSpiritFavorite(meta, selectedSp.id);
+										if (res.msg) showToast(res.msg);
+										draw();
+									},
+								})
+							: null,
+						el("button", {
+							class: `fh-btn sm ${spiritPickerExpanded ? "ghost" : "primary"}`,
+							text: spiritPickerExpanded ? "▴ 收起列表" : "▾ 展开更换 (57灵)",
+							onClick: e => {
+								e.stopPropagation();
+								spiritPickerExpanded = !spiritPickerExpanded;
+								draw();
+							},
+						}),
+					]),
+				]
+			);
+
+			const favQuickBar = favoriteSpirits.length
+				? el("div", { class: "fh-spirit-fav-bar" }, [
+						el("span", { class: "fh-spirit-fav-label", text: `★ 收藏(${favoriteSpirits.length})` }),
+						...favoriteSpirits.map(sp => {
+							const st = getSpiritState(meta, sp.id);
+							const qm = SPIRIT_QUALITY_MAP[st.quality] || SPIRIT_QUALITY_TIERS[0];
+							const isSel = selectedSpirit === sp.id;
+							return el(
+								"button",
+								{
+									class: `fh-spirit-fav-chip${isSel ? " selected" : ""}`,
+									style: !isSel ? { borderColor: qm.border } : undefined,
+									title: `${sp.name} Lv.${st.level} ${qm.label} · ${getSpiritStageBadge(sp, st)}`,
+									onClick: () => {
+										selectedSpirit = sp.id;
+										setLastSelectedSpirit(meta, sp.id);
+										draw();
+									},
+								},
+								[
+									el("span", { text: "★", style: { color: "#fbbf24" } }),
+									el("span", { text: sp.shortName || sp.name.replace("灵·", "") }),
+									el("span", { class: "fh-spirit-fav-lv", text: `Lv.${st.level}` }),
+								]
+							);
+						}),
+					])
+				: null;
+
+			const expandedPanel = spiritPickerExpanded
+				? el("div", { class: "fh-spirit-picker-body" }, [
+						el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "8px", marginBottom: "10px" } }, [
+							el(
+								"div",
+								{ class: "fh-tabs" },
+								["ALL", "FAV", ...GRADE_ORDER].map(g => {
+									const cnt = g === "ALL" ? 57 : g === "FAV" ? favoriteSpirits.length : SPIRITS.filter(s => s.id !== "none" && s.grade === g).length;
+									const gm = SPIRIT_GRADE_META[g];
+									return el("button", {
+										class: `fh-tab sm${spiritGradeFilter === g ? " active" : ""}`,
+										style: spiritGradeFilter === g ? undefined : { color: g === "FAV" ? "#fbbf24" : gm?.color },
+										text: g === "ALL" ? `全部(${cnt})` : g === "FAV" ? `★ 收藏(${cnt})` : `${g}(${cnt})`,
+										onClick: () => {
+											spiritGradeFilter = g;
+											draw();
+										},
+									});
+								})
+							),
+							el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "8px", alignItems: "center" } }, [searchEl]),
+						]),
+						filteredSpirits.length
+							? el(
+									"div",
+									{ class: "fh-card-grid fh-spirit-pick-scroll" },
+									filteredSpirits.map(sp => {
+										const isNone = sp.id === "none";
+										const st = isNone ? null : getSpiritState(meta, sp.id);
+										const gm = SPIRIT_GRADE_META[sp.grade] || SPIRIT_GRADE_META.C;
+										const qm = st ? SPIRIT_QUALITY_MAP[st.quality] || SPIRIT_QUALITY_TIERS[0] : null;
+										const eqCnt = st ? Object.values(st.equipUids || {}).filter(Boolean).length : 0;
+										const attrCnt = st ? getSpentAttrPoints(st) : 0;
+										const p1 = st ? getSpiritSkillProb(sp, "sk1", st) : 0;
+										const fav = !isNone && favoriteSet.has(sp.id);
+										return el(
+											"div",
+											{
+												class: `fh-pick-card${selectedSpirit === sp.id ? " selected" : ""}${fav ? " is-favorited" : ""}`,
+												style: qm && selectedSpirit !== sp.id ? { borderColor: fav ? "rgba(251,191,36,0.58)" : qm.border } : undefined,
+												onClick: () => {
+													selectedSpirit = sp.id;
+													setLastSelectedSpirit(meta, sp.id);
+													draw();
+												},
+											},
+											[
+												el("div", { class: "fh-row" }, [
+													renderAvatar(sp.avatar, sp.shortName || sp.name.replace("灵·", ""), false, { spiritId: sp.id, borderColor: qm?.color }),
+													el("div", { style: { minWidth: "0", flex: "1" } }, [
+														el("div", { class: "fh-row-between", style: { gap: "4px" } }, [
+															el("strong", { text: sp.name, style: { fontSize: "13px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }),
+															el("div", { class: "fh-row", style: { gap: "4px", flexShrink: "0" } }, [
+																el("span", { class: "fh-tag xs", text: isNone ? "C·纯净" : getSpiritStageBadge(sp, st), style: { color: gm.color, borderColor: gm.border } }),
+																!isNone
+																	? el("button", {
+																			class: `fh-fav-star-btn${fav ? " active" : ""}`,
+																			title: fav ? "取消收藏" : "收藏此将灵（置顶显示）",
+																			text: fav ? "★" : "☆",
+																			onClick: e => {
+																				e.stopPropagation();
+																				const res = toggleSpiritFavorite(meta, sp.id);
+																				if (res.msg) showToast(res.msg);
+																				draw();
+																			},
+																		})
+																	: null,
+															]),
+														]),
+														el("div", { class: "fh-row", style: { gap: "4px", flexWrap: "wrap", marginTop: "2px", alignItems: "center" } }, [
+															!isNone
+																? el("span", {
+																		class: `fh-spirit-lv-inline${st.level > 1 ? " is-raised" : ""}`,
+																		text: `Lv.${st.level}`,
+																	})
+																: null,
+															el("span", {
+																class: "fh-muted",
+																style: { fontSize: "10.5px" },
+																text: isNone ? "开局+40碎银" : `${qm.label} · 技1:${p1}%${sp.sk2 ? (st.stage >= 1 ? ` · 已解「${sp.sk2Name}」` : ` · 锁「${sp.sk2Name}」`) : ""}`,
+															}),
+														]),
+													]),
+												]),
+												el("div", { class: "fh-clamp-2", style: { fontSize: "11px", color: "#dfd3bc", lineHeight: "1.4" }, text: isNone ? sp.desc : `${sp.sk1Name}：${sp.sk1?.tiers?.[st.quality] || sp.desc}` }),
+												!isNone && (eqCnt > 0 || attrCnt > 0) ? el("div", { style: { fontSize: "10.5px", color: "#86efac" }, text: `已加点 ${attrCnt} · 已穿装备 ${eqCnt}/3` }) : null,
+											]
+										);
+									})
+								)
+							: el("div", {
+									class: "fh-muted",
+									style: { padding: "18px 8px", textAlign: "center" },
+									text: spiritGradeFilter === "FAV" ? "暂未收藏任何将灵，切到「全部」后点击卡片右上角的 ☆ 即可收藏。" : "未找到匹配的将灵，请尝试更换筛选或搜索词。",
+								}),
+					])
+				: null;
+
 			body.appendChild(
 				el("div", { class: "fh-section" }, [
 					el("h2", {}, [
-						el("span", { text: `① 选择出战将灵（难度：${DIFFICULTIES[selectedDiff].name} · 共 57 灵 + 无将灵）` }),
+						el("span", { text: `① 选择出战将灵（难度：${DIFFICULTIES[selectedDiff].name}）` }),
 						el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [
 							el("button", {
 								class: `fh-btn sm ${growth.enableGrowthInBattle ? "" : "danger"}`,
@@ -269,7 +493,10 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 									openSpiritWorkshopModal({
 										initialSpiritId: selectedSpirit !== "none" ? selectedSpirit : "caoying",
 										onChanged: sid => {
-											if (sid) selectedSpirit = sid;
+											if (sid) {
+												selectedSpirit = sid;
+												setLastSelectedSpirit(loadMeta(), sid);
+											}
 											draw();
 										},
 									}),
@@ -284,51 +511,9 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 							}),
 						]),
 					]),
-					el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "8px", marginBottom: "10px" } }, [
-						el(
-							"div",
-							{ class: "fh-tabs" },
-							["ALL", ...GRADE_ORDER].map(g => {
-								const cnt = g === "ALL" ? 57 : SPIRITS.filter(s => s.id !== "none" && s.grade === g).length;
-								const gm = SPIRIT_GRADE_META[g];
-								return el("button", {
-									class: `fh-tab sm${spiritGradeFilter === g ? " active" : ""}`,
-									style: spiritGradeFilter === g ? undefined : { color: gm?.color },
-									text: g === "ALL" ? `全部(${cnt})` : `${g}(${cnt})`,
-									onClick: () => {
-										spiritGradeFilter = g;
-										draw();
-									},
-								});
-							})
-						),
-						searchEl,
-					]),
-					el(
-						"div",
-						{ class: "fh-card-grid fh-spirit-pick-scroll" },
-						filteredSpirits.map(sp => {
-							const isNone = sp.id === "none";
-							const st = isNone ? null : getSpiritState(meta, sp.id);
-							const gm = SPIRIT_GRADE_META[sp.grade] || SPIRIT_GRADE_META.C;
-							const qm = st ? SPIRIT_QUALITY_MAP[st.quality] || SPIRIT_QUALITY_TIERS[0] : null;
-							const eqCnt = st ? Object.values(st.equipUids || {}).filter(Boolean).length : 0;
-							const attrCnt = st ? getSpentAttrPoints(st) : 0;
-							const p1 = st ? getSpiritSkillProb(sp, "sk1", st) : 0;
-							return el(
-								"div",
-								{
-									class: `fh-pick-card${selectedSpirit === sp.id ? " selected" : ""}`,
-									style: qm && selectedSpirit !== sp.id ? { borderColor: qm.border } : undefined,
-									onClick: () => {
-										selectedSpirit = sp.id;
-										draw();
-									},
-								},
-								[el("div", { class: "fh-row" }, [renderAvatar(sp.avatar, sp.shortName || sp.name.replace("灵·", ""), false, { spiritId: sp.id, borderColor: qm?.color }), el("div", { style: { minWidth: "0", flex: "1" } }, [el("div", { class: "fh-row-between", style: { gap: "4px" } }, [el("strong", { text: sp.name, style: { fontSize: "13px" } }), el("span", { class: "fh-tag xs", text: isNone ? "C·纯净" : getSpiritStageBadge(sp, st), style: { color: gm.color, borderColor: gm.border } })]), el("div", { class: "fh-muted", style: { fontSize: "10.5px", marginTop: "2px" }, text: isNone ? "开局+40碎银" : `Lv.${st.level} ${qm.label} · 技1:${p1}%${sp.sk2 ? (st.stage >= 1 ? ` · 已解「${sp.sk2Name}」` : ` · 锁「${sp.sk2Name}」`) : ""}` })])]), el("div", { class: "fh-clamp-2", style: { fontSize: "11px", color: "#dfd3bc", lineHeight: "1.4" }, text: isNone ? sp.desc : `${sp.sk1Name}：${sp.sk1?.tiers?.[st.quality] || sp.desc}` }), !isNone && (eqCnt > 0 || attrCnt > 0) ? el("div", { style: { fontSize: "10.5px", color: "#86efac" }, text: `已加点 ${attrCnt} · 已穿装备 ${eqCnt}/3` }) : null]
-							);
-						})
-					),
+					summaryBar,
+					favQuickBar,
+					expandedPanel,
 				])
 			);
 
@@ -340,7 +525,7 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 			body.appendChild(
 				el("div", { class: "fh-section" }, [
 					el("h2", {}, [
-						el("span", { text: "② 选择初始主将（继承禁将 · 随机 8 选 1 或 点将令）" }),
+						el("span", { text: "② 选择初始主将" }),
 						el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [
 							el(
 								"button",
@@ -402,7 +587,7 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 
 			body.appendChild(
 				el("div", { class: "fh-section" }, [
-					el("h2", { text: "③ 选择初始私人牌堆（瀑雪狂风 · 24 张）" }),
+					el("h2", { text: "③ 选择初始私人牌堆" }),
 					el(
 						"div",
 						{ class: "fh-card-grid wide" },
@@ -438,6 +623,7 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 										showToast(`已消耗 1 枚【点将令】点选【${getCharInfo(selectedGeneral).name}】（余 ${used.left} 枚）`);
 									}
 								}
+								setLastSelectedSpirit(loadMeta(), selectedSpirit);
 								const run = createNewRun({
 									difficulty: selectedDiff,
 									spiritId: selectedSpirit,
@@ -457,10 +643,6 @@ export function renderLobbyView(root, { onStartRun, onResumeRun }) {
 	}
 
 	draw();
-}
-
-function infoCard(icon, color, title, desc) {
-	return el("div", { class: "fh-side-card fh-info-card" }, [el("strong", { style: { color: "#f6c94c", fontSize: "13px" } }, [iconText(icon, title, { size: 15, color })]), el("div", { class: "fh-muted", style: { marginTop: "5px", lineHeight: "1.58" }, text: desc })]);
 }
 
 /** 渲染单局通关 / 失败总结页面（含将灵养成资源结算奖励） */

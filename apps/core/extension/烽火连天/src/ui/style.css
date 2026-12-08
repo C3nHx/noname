@@ -2776,3 +2776,313 @@ body.fh-in-battle #arena .player > .marks.fh-marks-crowded {
 		padding: 6px 8px;
 	}
 }
+
+/* ============================================================================
+ * 入口将灵折叠摘要条、收藏快选栏、星标按钮与等级徽章
+ * ========================================================================== */
+.fh-clamp-1 {
+	display: -webkit-box;
+	-webkit-line-clamp: 1;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.fh-spirit-summary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+	padding: 10px 12px;
+	border-radius: 10px;
+	border: 1px solid rgba(251, 191, 36, 0.42);
+	background: linear-gradient(135deg, rgba(245, 180, 62, 0.12), rgba(34, 25, 17, 0.72));
+	cursor: pointer;
+	transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.fh-spirit-summary:hover {
+	border-color: rgba(251, 191, 36, 0.78);
+	background: linear-gradient(135deg, rgba(245, 180, 62, 0.17), rgba(40, 29, 20, 0.8));
+}
+
+.fh-spirit-fav-bar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 8px;
+	padding: 7px 10px;
+	border-radius: 9px;
+	border: 1px solid rgba(251, 191, 36, 0.22);
+	background: rgba(251, 191, 36, 0.05);
+}
+
+.fh-spirit-fav-label {
+	font-size: 11px;
+	font-weight: 600;
+	color: #fcd34d;
+	margin-right: 2px;
+	white-space: nowrap;
+}
+
+.fh-spirit-fav-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 3px 9px;
+	border-radius: 999px;
+	border: 1px solid rgba(212, 170, 96, 0.34);
+	background: rgba(28, 22, 16, 0.82);
+	color: #f4ead6;
+	font-size: 11.5px;
+	cursor: pointer;
+	transition: all 0.14s ease;
+}
+
+.fh-spirit-fav-chip:hover {
+	border-color: #fbbf24;
+	background: rgba(251, 191, 36, 0.16);
+}
+
+.fh-spirit-fav-chip.selected {
+	border-color: #fbbf24;
+	background: rgba(245, 180, 62, 0.24);
+	color: #fef08a;
+	box-shadow: 0 0 8px rgba(245, 180, 62, 0.25);
+}
+
+.fh-spirit-fav-lv {
+	font-size: 10.5px;
+	color: #fde68a;
+	opacity: 0.9;
+}
+
+.fh-spirit-picker-body {
+	margin-top: 10px;
+	padding-top: 10px;
+	border-top: 1px solid rgba(212, 170, 96, 0.22);
+}
+
+.fh-fav-btn.is-fav {
+	border-color: rgba(251, 191, 36, 0.72);
+	background: rgba(251, 191, 36, 0.18);
+	color: #fde68a;
+}
+
+.fh-fav-star-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border-radius: 6px;
+	border: 1px solid rgba(212, 170, 96, 0.28);
+	background: rgba(20, 15, 11, 0.65);
+	color: #a8997d;
+	font-size: 13px;
+	line-height: 1;
+	cursor: pointer;
+	transition: all 0.14s ease;
+}
+
+.fh-fav-star-btn:hover {
+	border-color: #fbbf24;
+	color: #fde68a;
+	transform: scale(1.08);
+}
+
+.fh-fav-star-btn.active {
+	border-color: rgba(251, 191, 36, 0.75);
+	background: rgba(251, 191, 36, 0.2);
+	color: #fbbf24;
+}
+
+.fh-spirit-lv-badge.is-raised {
+	color: #fde68a;
+	border-color: rgba(251, 191, 36, 0.55);
+	background: rgba(251, 191, 36, 0.14);
+}
+
+.fh-spirit-lv-inline {
+	font-size: 10.5px;
+	color: #b7a88f;
+}
+
+.fh-spirit-lv-inline.is-raised {
+	color: #fde68a;
+	font-weight: 600;
+}
+
+.fh-pick-card.is-favorited {
+	background: linear-gradient(155deg, rgba(251, 191, 36, 0.09), rgba(255, 245, 224, 0.045));
+}
+
+@media (max-height: 580px) and (min-width: 560px) {
+	.fh-spirit-summary {
+		padding: 7px 10px;
+		gap: 8px;
+	}
+	.fh-spirit-fav-bar {
+		padding: 5px 8px;
+		margin-top: 6px;
+		gap: 4px;
+	}
+	.fh-spirit-fav-chip {
+		padding: 2px 7px;
+		font-size: 11px;
+	}
+}
+
+/* ============================================================================
+ * 选将长按看技能详情与奖励领取二次确认样式
+ * ========================================================================== */
+.fh-general-chip {
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+	transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.fh-general-chip.fh-longpress-holding {
+	transform: scale(0.985);
+	border-color: rgba(251, 191, 36, 0.85) !important;
+	box-shadow: 0 0 12px rgba(251, 191, 36, 0.3);
+}
+
+.fh-gen-info-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 22px;
+	height: 20px;
+	padding: 0 5px;
+	border-radius: 6px;
+	border: 1px solid rgba(212, 170, 96, 0.42);
+	background: rgba(251, 191, 36, 0.12);
+	color: #fde68a;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1;
+	flex-shrink: 0;
+	cursor: pointer;
+	transition: all 0.14s ease;
+}
+
+.fh-gen-info-btn:hover {
+	border-color: #fbbf24;
+	background: rgba(251, 191, 36, 0.25);
+	color: #fef08a;
+}
+
+.fh-gen-skill-box {
+	padding: 9px 11px;
+	border-radius: 9px;
+	border: 1px solid rgba(212, 170, 96, 0.28);
+	background: rgba(255, 245, 224, 0.045);
+	margin-top: 6px;
+}
+
+.fh-gen-skill-box.is-derivation {
+	border-color: rgba(147, 197, 253, 0.34);
+	background: rgba(59, 130, 246, 0.07);
+}
+
+.fh-gen-skill-desc {
+	font-size: 12.5px;
+	line-height: 1.62;
+	color: #ede2cc;
+	white-space: pre-line;
+	word-break: break-word;
+}
+
+.fh-confirm-preview {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-bottom: 10px;
+}
+
+.fh-confirm-preview .fh-playcard {
+	max-width: 240px;
+	margin: 0 auto;
+	width: 100%;
+	cursor: default;
+}
+
+.fh-confirm-preview .fh-item-card,
+.fh-confirm-preview .fh-pick-card {
+	cursor: default;
+	transform: none !important;
+}
+
+.fh-confirm-msg {
+	font-size: 13px;
+	line-height: 1.6;
+	color: #f3e8d2;
+	white-space: pre-line;
+}
+
+/* 行商遭遇盲选二选一入口样式 */
+.fh-shop-blind-banner {
+	border-color: rgba(251, 191, 36, 0.36);
+	background: linear-gradient(135deg, rgba(251, 191, 36, 0.08), rgba(20, 15, 11, 0.72));
+}
+
+.fh-shop-choice-card {
+	display: flex;
+	flex-direction: column;
+	min-height: 152px;
+}
+
+.fh-shop-choice-card.is-buy {
+	border-color: rgba(251, 191, 36, 0.48);
+	background: linear-gradient(160deg, rgba(245, 180, 62, 0.12), rgba(24, 19, 15, 0.72));
+}
+
+.fh-shop-choice-card.is-leave {
+	border-color: rgba(134, 239, 172, 0.42);
+	background: linear-gradient(160deg, rgba(34, 197, 94, 0.1), rgba(24, 19, 15, 0.72));
+}
+
+/* 敌将境域环境规则横幅与环境技能高亮样式 */
+.fh-env-rule-box {
+	border-color: rgba(251, 191, 36, 0.46);
+	background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(24, 18, 13, 0.78));
+}
+
+.fh-gen-skill-box.is-env {
+	border-color: rgba(251, 191, 36, 0.45);
+	background: rgba(245, 158, 11, 0.08);
+}
+
+.fh-prep-card.is-inspectable {
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+	transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.fh-prep-card.is-inspectable:hover {
+	border-color: rgba(251, 191, 36, 0.72) !important;
+	box-shadow: 0 0 12px rgba(251, 191, 36, 0.16);
+}
+
+.fh-prep-card.is-inspectable.fh-longpress-holding {
+	transform: scale(0.985);
+	border-color: rgba(251, 191, 36, 0.9) !important;
+	box-shadow: 0 0 14px rgba(251, 191, 36, 0.28);
+}
+
+.fh-sk-card.env {
+	border-color: rgba(251, 191, 36, 0.48);
+	background: rgba(245, 158, 11, 0.08);
+}
+
+.fh-sk-badge.env {
+	color: #fde68a;
+	border-color: rgba(251, 191, 36, 0.55);
+	background: rgba(245, 158, 11, 0.2);
+}

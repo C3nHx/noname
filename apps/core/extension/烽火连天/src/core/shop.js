@@ -12,7 +12,14 @@ import { loadMeta, saveRun } from "./storage.js";
 const activeShopCells = new WeakSet();
 
 export function isShopNodeType(type) {
-	return type === NODE_TYPES.CARD_SHOP || type === NODE_TYPES.ITEM_SHOP;
+	return type === NODE_TYPES.CARD_SHOP || type === NODE_TYPES.ITEM_SHOP || type === NODE_TYPES.BLACKSMITH;
+}
+
+function getShopLabel(type) {
+	if (type === NODE_TYPES.CARD_SHOP) return "卡牌商人";
+	if (type === NODE_TYPES.ITEM_SHOP) return "宝物商人";
+	if (type === NODE_TYPES.BLACKSMITH) return "隐世铁匠";
+	return "行商";
 }
 
 export function isShopCellActive(cell) {
@@ -42,13 +49,11 @@ export function markShopEncountered(run, cell) {
  */
 export function departShop(run, cell, { keepStockForBattle = false, silent = false } = {}) {
 	if (!cell) return false;
-	const wasCardShop = cell.type === NODE_TYPES.CARD_SHOP;
-	const wasItemShop = cell.type === NODE_TYPES.ITEM_SHOP;
-	if (!wasCardShop && !wasItemShop) {
+	if (!isShopNodeType(cell.type)) {
 		activeShopCells.delete(cell);
 		return false;
 	}
-	const label = wasCardShop ? "卡牌商人" : "宝物商人";
+	const label = getShopLabel(cell.type);
 	cell.cleared = true;
 	if (keepStockForBattle) {
 		cell.data = cell.data || {};
@@ -93,7 +98,68 @@ export function cleanupDepartedShops(run) {
 	return cleaned;
 }
 
-/** 初始化卡牌商人货架：上 3 高级 + 下 5 普通（严格还原官方公告，且货架内卡牌名去重；遭遇即标记为一次性） */
+/** 计算过门不入直接离开行商/铁匠时可获得的碎银奖励（随层数递增，进店后不可再领） */
+export function calcShopLeaveReward(run, cell) {
+	const floor = Math.max(1, Number(run?.floor) || 1);
+	if (cell?.type === NODE_TYPES.ITEM_SHOP) {
+		return 55 + (floor - 1) * 10;
+	}
+	if (cell?.type === NODE_TYPES.BLACKSMITH) {
+		return 50 + (floor - 1) * 8;
+	}
+	return 45 + (floor - 1) * 8;
+}
+
+/** 幂等触发“遭遇商人/铁匠”类被动道具（无论进店或直接离开，每名行商至多触发一次） */
+export function triggerShopEncounterPassives(run, cell) {
+	if (!cell || !isShopNodeType(cell.type)) return;
+	cell.data = cell.data || {};
+	if (cell.data.encounterPassiveDone) return;
+	cell.data.encounterPassiveDone = true;
+	if (cell.type === NODE_TYPES.CARD_SHOP) {
+		// 被动【祝融令】：每次遭遇卡牌商人后，牌堆加入一张【南蛮入侵】
+		if (run.passives.includes("zhurong_ling")) {
+			addCardToDeck(run, ["spade", 13, "nanman"], { source: "【祝融令】" });
+		}
+	} else if (cell.type === NODE_TYPES.ITEM_SHOP) {
+		// 被动【木牛流马】：每次遭遇宝物商人后，可将身上一件被动道具变成随机另一件
+		if (run.passives.includes("muniuliuma_item") && run.passives.length >= 2) {
+			pushPrompt(run, {
+				type: "swap_passive",
+				title: "【木牛流马】触发",
+				desc: "你可以选择将 1 件已持有被动宝物重铸为另一件随机被动宝物（原宝物仍计入套装收集）。",
+			});
+		}
+	} else if (cell.type === NODE_TYPES.BLACKSMITH) {
+		// 被动【蒲元的机械手】：每次遭遇铁匠铺后，获得一张随机蒲元武器牌
+		if (run.passives.includes("puyuan_jixieshou")) {
+			addCardToDeck(run, rollCardTuple("puyuan"), { source: "【蒲元的机械手】" });
+		}
+	}
+}
+
+/**
+ * 标准行商玩法选项 ②：未进店前直接离开，领取碎银奖励并令行商/铁匠离去（不可回头）
+ * - 若已进店（cell.data.entered === true）则拒绝发放离开碎银，彻底防 SL
+ */
+export function leaveShopWithReward(run, cell) {
+	if (!cell || !isShopNodeType(cell.type)) return { ok: false, reward: 0, msg: "行商已离去" };
+	if (cell.data?.entered || cell.data?.departed || cell.data?.leaveRewarded) {
+		return { ok: false, reward: 0, msg: "已进店浏览，无法再领取直接离开的碎银奖励" };
+	}
+	const label = getShopLabel(cell.type);
+	const reward = calcShopLeaveReward(run, cell);
+	triggerShopEncounterPassives(run, cell);
+	cell.data = cell.data || {};
+	cell.data.leaveRewarded = true;
+	cell.data.departLogged = true;
+	changeSilver(run, reward, `离开${label}获赠`);
+	addLog(run, `未进店直接离开${label}，获赠 ${reward} 碎银，${label}已收摊离去`);
+	departShop(run, cell, { keepStockForBattle: false, silent: true });
+	return { ok: true, reward, msg: `离开${label}：获得 ${reward} 碎银！` };
+}
+
+/** 初始化卡牌商人货架：上 3 高级 + 下 5 普通（严格还原官方公告，且货架内卡牌名去重；进店即标记为一次性） */
 export function ensureCardShopData(run, cell) {
 	if (!cell.data?.initialized) {
 		const usedNames = new Set();
@@ -105,15 +171,16 @@ export function ensureCardShopData(run, cell) {
 		};
 		const high = Array.from({ length: 3 }, () => makeSlot("rare", 75, "high"));
 		const low = Array.from({ length: 5 }, () => makeSlot("common", 38, "low"));
-		cell.data = { initialized: true, high, low, refilled: 0, robbed: false, encountered: true, departed: false, seenCardNames: [...usedNames] };
-		// 被动【祝融令】：每次遭遇卡牌商人后，牌堆加入一张【南蛮入侵】
-		if (run.passives.includes("zhurong_ling")) {
-			addCardToDeck(run, ["spade", 13, "nanman"], { source: "【祝融令】" });
+		const prevPassiveDone = Boolean(cell.data?.encounterPassiveDone);
+		cell.data = { initialized: true, entered: true, high, low, refilled: 0, robbed: false, encountered: true, departed: false, encounterPassiveDone: prevPassiveDone, seenCardNames: [...usedNames] };
+		triggerShopEncounterPassives(run, cell);
+		markShopEncountered(run, cell);
+	} else {
+		cell.data.entered = true;
+		if (!cell.cleared && !cell.data?.departed) {
+			// 兼容旧存档中已初始化但尚未标记 cleared 的商人节点
+			markShopEncountered(run, cell);
 		}
-		markShopEncountered(run, cell);
-	} else if (!cell.cleared && !cell.data?.departed) {
-		// 兼容旧存档中已初始化但尚未标记 cleared 的商人节点
-		markShopEncountered(run, cell);
 	}
 	return cell.data;
 }
@@ -212,20 +279,16 @@ export function ensureItemShopData(run, cell) {
 
 		const high = [0, 1, 2].map(i => rollSlot("high", i));
 		const low = [0, 1, 2, 3, 4].map(i => rollSlot("low", i));
-		cell.data = { initialized: true, high, low, refilled: 0, robbed: false, encountered: true, departed: false, seenItemIds: [...usedIds], seenDeputyIds };
-
-		// 被动【木牛流马】：每次遭遇宝物商人后，可将身上一件被动道具变成随机另一件
-		if (run.passives.includes("muniuliuma_item") && run.passives.length >= 2) {
-			pushPrompt(run, {
-				type: "swap_passive",
-				title: "【木牛流马】触发",
-				desc: "你可以选择将 1 件已持有被动宝物重铸为另一件随机被动宝物（原宝物仍计入套装收集）。",
-			});
+		const prevPassiveDone = Boolean(cell.data?.encounterPassiveDone);
+		cell.data = { initialized: true, entered: true, high, low, refilled: 0, robbed: false, encountered: true, departed: false, encounterPassiveDone: prevPassiveDone, seenItemIds: [...usedIds], seenDeputyIds };
+		triggerShopEncounterPassives(run, cell);
+		markShopEncountered(run, cell);
+	} else {
+		cell.data.entered = true;
+		if (!cell.cleared && !cell.data?.departed) {
+			// 兼容旧存档中已初始化但尚未标记 cleared 的商人节点
+			markShopEncountered(run, cell);
 		}
-		markShopEncountered(run, cell);
-	} else if (!cell.cleared && !cell.data?.departed) {
-		// 兼容旧存档中已初始化但尚未标记 cleared 的商人节点
-		markShopEncountered(run, cell);
 	}
 	return cell.data;
 }
@@ -293,21 +356,28 @@ export function buyShopItem(run, cell, slot) {
 	return { ok: true, msg: `购入【${boughtName}】！` };
 }
 
-/** 初始化铁匠铺（含【蒲元的机械手】与【蒲元的锻锤】） */
+/** 初始化铁匠铺（含【蒲元的机械手】与【蒲元的锻锤】；进店即标记为一次性行商） */
 export function ensureBlacksmithData(run, cell) {
 	if (!cell.data?.initialized) {
+		const prevPassiveDone = Boolean(cell.data?.encounterPassiveDone);
 		cell.data = {
 			initialized: true,
+			entered: true,
+			encountered: true,
+			departed: false,
+			encounterPassiveDone: prevPassiveDone,
 			freeDeletes: run.passives.includes("puyuan_duanchui") ? 2 : 1,
 			paidDeletesUsed: 0,
 			forgesLeft: 3,
 			robbed: false,
 		};
-		// 【蒲元的机械手】：每次遭遇铁匠铺后，获得一张随机蒲元武器牌
-		if (run.passives.includes("puyuan_jixieshou")) {
-			addCardToDeck(run, rollCardTuple("puyuan"), { source: "【蒲元的机械手】" });
+		triggerShopEncounterPassives(run, cell);
+		markShopEncountered(run, cell);
+	} else {
+		cell.data.entered = true;
+		if (!cell.cleared && !cell.data?.departed) {
+			markShopEncountered(run, cell);
 		}
-		saveRun(run);
 	}
 	return cell.data;
 }
@@ -326,6 +396,7 @@ export function previewForgeChances(materials = []) {
 
 /** 铁匠铺锻造：投入 1–3 张私人牌堆牌 + 碎银，生成新牌（材料越多/越稀有，出高级牌/蒲元神兵概率越高） */
 export function forgeCards(run, cell, cardUids) {
+	if (!cell || cell.type !== NODE_TYPES.BLACKSMITH || cell.data?.departed) return { ok: false, msg: "隐世铁匠已离去" };
 	const data = ensureBlacksmithData(run, cell);
 	if (data.forgesLeft <= 0) return { ok: false, msg: "本层铁匠铺锻造次数已用尽" };
 	if (!cardUids.length || cardUids.length > 3) return { ok: false, msg: "请选择 1 至 3 张卡牌作为材料" };
@@ -357,6 +428,7 @@ export function forgeCards(run, cell, cardUids) {
 
 /** 铁匠铺删除单张卡牌 */
 export function blacksmithDeleteCard(run, cell, cardUid) {
+	if (!cell || cell.type !== NODE_TYPES.BLACKSMITH || cell.data?.departed) return { ok: false, msg: "隐世铁匠已离去" };
 	const data = ensureBlacksmithData(run, cell);
 	if (run.deck.length <= 4) return { ok: false, msg: "私人牌堆至少需保留 4 张卡牌" };
 	const isFree = data.freeDeletes > 0;

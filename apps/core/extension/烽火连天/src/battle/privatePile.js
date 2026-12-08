@@ -21,6 +21,7 @@ const origEngine = {
 	filterInD: null,
 	someInD: null,
 	everyInD: null,
+	olsbzhitianGetCards: null,
 };
 let patchesInstalled = false;
 
@@ -454,6 +455,34 @@ export function takeCardsFromPrivateDiscard(cards) {
 
 // ======================== 引擎级内存态牌堆兼容补丁（战后 100% 还原） ========================
 
+/** 判断当前事件是否属于「玩家结束阶段观星」（方案 B：改走公共牌堆，用于安排下家敌人/副将的判定与摸牌） */
+function isEndPhasePublicGuanxing(ev) {
+	if (!ev || ev.name !== "chooseToGuanxing") return false;
+	const owner = _status.fhPrivate?.owner;
+	if (!owner || ev.player !== owner) return false;
+	let cur = ev;
+	let depth = 0;
+	while (cur && depth < 6) {
+		if (cur.name === "phaseJieshu" || cur.name === "phaseEnd") return true;
+		const trigName = cur.triggername || "";
+		if (trigName.startsWith("phaseJieshu") || trigName === "phaseEnd" || trigName === "phaseAfter") return true;
+		const trig = typeof cur.getTrigger === "function" ? cur.getTrigger() : cur._trigger;
+		if (trig && (trig.name === "phaseJieshu" || trig.name === "phaseEnd")) return true;
+		cur = typeof cur.getParent === "function" ? cur.getParent() : cur.parent;
+		depth++;
+	}
+	return false;
+}
+
+/** 为玩家观星弹窗自动补全牌堆归属前缀，避免私人牌堆与公共牌堆混淆 */
+function tagGuanxingPrompt(ev, prefix) {
+	if (!ev || ev.name !== "chooseToGuanxing") return;
+	const base = ev.prompt || "点击或拖动将牌移动到牌堆顶或牌堆底";
+	if (!base.startsWith("【")) {
+		ev.prompt = `${prefix}${base}`;
+	}
+}
+
 /** 判断当前事件调用栈是否由玩家主将主导且应路由至私人牌堆 */
 function isPlayerPrivatePileContext() {
 	if (!isFenghuoPrivateActive()) return false;
@@ -461,6 +490,7 @@ function isPlayerPrivatePileContext() {
 	if (!owner || owner !== game.me) return false;
 	let ev = _status.event;
 	if (!ev) return false;
+	if (isEndPhasePublicGuanxing(ev)) return false;
 	// 检查当前及直接父事件是否属于全局公共发牌/洗牌/五谷/逐鹿等共享牌池操作
 	let depth = 0;
 	let cur = ev;
@@ -565,11 +595,20 @@ export function applyPrivatePileEnginePatches() {
 	if (typeof get.cards === "function" && !get.cards._fhPileWrapped) {
 		origEngine.getCards = get.cards;
 		const wrappedCards = function fhGetCards(num, putBack) {
+			if (isFenghuoPrivateActive() && isEndPhasePublicGuanxing(_status.event)) {
+				tagGuanxingPrompt(_status.event, "【公共牌堆·控下家】");
+				return safeCallPublicPull(origEngine.getCards, num, putBack);
+			}
 			if (isPlayerPrivatePileContext()) {
 				const want = typeof num === "number" ? num : 1;
-				const evName = _status.event?.name || "";
-				const allowFallback = evName === "judge" || evName === "chooseToCompare";
-				return pullFromPrivatePile(want, { bottom: false, putBack: Boolean(putBack), allowPublicFallback: allowFallback });
+				if (_status.event?.name === "chooseToGuanxing") {
+					tagGuanxingPrompt(_status.event, "【私人牌堆】");
+				}
+				// 常规 player.draw 已由 fh_private_pile 的 drawBefore 接管走纯私人牌堆；
+				// 此处由技能直接调用的 get.cards（如谋诸葛亮/标界诸葛亮观星、孤熠、七星、判定、拼点及亮牌顶技能）
+				// 优先从私人牌堆抽取并自动洗回私人弃牌堆，仅当私人牌堆与私人弃牌堆彻底双空凑不够张数时，
+				// 临时从公共牌堆借出差额（不带私人标记、用完/放回仍归公共牌堆），避免空观星、白耗次数或选牌卡死。
+				return pullFromPrivatePile(want, { bottom: false, putBack: Boolean(putBack), allowPublicFallback: true });
 			}
 			if (isFenghuoPrivateActive()) {
 				return safeCallPublicPull(origEngine.getCards, num, putBack);
@@ -586,7 +625,7 @@ export function applyPrivatePileEnginePatches() {
 		const wrappedBottomCards = function fhGetBottomCards(num, putBack) {
 			if (isPlayerPrivatePileContext()) {
 				const want = typeof num === "number" ? num : 1;
-				return pullFromPrivatePile(want, { bottom: true, putBack: Boolean(putBack), allowPublicFallback: false });
+				return pullFromPrivatePile(want, { bottom: true, putBack: Boolean(putBack), allowPublicFallback: true });
 			}
 			if (isFenghuoPrivateActive()) {
 				const res = safeCallPublicPull(origEngine.getBottomCards, num, putBack);
@@ -753,6 +792,20 @@ export function applyPrivatePileEnginePatches() {
 			value: wrappedEveryInD,
 		});
 	}
+
+	// 7. 兼容 OL 谋诸葛亮【知天】（原版直接硬读 ui.cardPile.childNodes，改为主将优先检视私人牌堆顶，双空时兜底公共牌堆顶）
+	if (typeof lib?.skill?.olsbzhitian?.getCards === "function" && !lib.skill.olsbzhitian.getCards._fhPileWrapped) {
+		origEngine.olsbzhitianGetCards = lib.skill.olsbzhitian.getCards;
+		const wrappedZhitianGetCards = function fhOlsbzhitianGetCards(player) {
+			if (isFenghuoPrivateActive() && !game.online && player === _status.fhPrivate?.owner) {
+				const num = Math.max(1, 7 - (typeof player?.countMark === "function" ? player.countMark("olsbzhitian") : 0));
+				return pullFromPrivatePile(num, { bottom: false, putBack: true, allowPublicFallback: true });
+			}
+			return origEngine.olsbzhitianGetCards.call(this, player);
+		};
+		wrappedZhitianGetCards._fhPileWrapped = true;
+		lib.skill.olsbzhitian.getCards = wrappedZhitianGetCards;
+	}
 }
 
 /** 卸载并 100% 还原牌堆兼容补丁 */
@@ -805,6 +858,12 @@ export function restorePrivatePileEnginePatches() {
 			value: origEngine.everyInD,
 		});
 		origEngine.everyInD = null;
+	}
+	if (origEngine.olsbzhitianGetCards) {
+		if (lib?.skill?.olsbzhitian) {
+			lib.skill.olsbzhitian.getCards = origEngine.olsbzhitianGetCards;
+		}
+		origEngine.olsbzhitianGetCards = null;
 	}
 }
 
@@ -923,5 +982,5 @@ export const privatePileSkills = {
 
 export const privatePileTranslate = {
 	fh_private_pile: "烽火",
-	fh_private_pile_info: "场景技。游戏开始时携带你的私人牌堆。你从牌堆顶/牌堆底摸牌、检视与判定均作用于你的私人牌堆；你的牌进入弃牌堆归入私人弃牌堆，被放回牌堆归回私人牌堆对应位置；不足时自动洗回。",
+	fh_private_pile_info: "场景技。游戏开始时携带你的私人牌堆。你的摸牌、判定与准备阶段观星作用于你的私人牌堆；结束阶段观星作用于公共牌堆（可安排下家判定与摸牌）；你的牌进入弃牌堆归入私人弃牌堆，被放回牌堆归回私人牌堆对应位置；不足时自动洗回。",
 };

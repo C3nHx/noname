@@ -121,7 +121,7 @@ export const npcSkills = {
 	fh_npc_cuihuo: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		mod: {
 			cardUsable: (card, _p, num) => (card?.name === "sha" ? num + 1 : num),
 		},
@@ -150,7 +150,7 @@ export const npcSkills = {
 	fh_npc_zhenjia: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		trigger: { player: "damageEnd", global: "phaseAfter" },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return Boolean(player.storage.fh_smith_counter_used);
@@ -218,7 +218,7 @@ export const npcSkills = {
 	fh_npc_huandou: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		mark: true,
 		marktext: "筹",
 		intro: {
@@ -421,7 +421,7 @@ export const npcSkills = {
 	fh_egg_jiaoyi: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		trigger: { player: ["phaseZhunbeiBegin", "damageBegin4"], global: "phaseAfter" },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return Boolean(player.storage.fh_jy_used);
@@ -448,7 +448,7 @@ export const npcSkills = {
 	fh_egg_shilian: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		trigger: { player: "damageBegin4", global: "phaseAfter" },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return Boolean(player.storage.fh_sl_used);

@@ -1,6 +1,6 @@
 // 战斗控制器：构建战场、座位与困难 BOSS 先手、挂载私人牌堆/道具/套装/将灵/副将、洗牌10次判负、胜负结算
 import { lib, game, ui, get, _status } from "noname";
-import { DIFFICULTIES, MAX_PUBLIC_SHUFFLES, MAX_TOTAL_ENEMY_START_CARDS } from "../constants.js";
+import { BINGJIN_ROUND, DIFFICULTIES, MAX_PUBLIC_SHUFFLES, MAX_TOTAL_ENEMY_START_CARDS } from "../constants.js";
 import { REALM_MAP } from "../data/realms.js";
 import { SPIRIT_MAP } from "../data/spirits.js";
 import { SPIRIT_EQUIP_MAP } from "../data/spiritEquips.js";
@@ -720,6 +720,118 @@ export function buildEnemySpecs(run, battle, { spiritSnapshot = null, meta = nul
 	return finalizeEnemySpecs(specs, run, battle, diffCfg, floorIdx, spSnap, activeMeta);
 }
 
+const CHALLENGE_NPC_SKILL_SET = new Set(["fh_npc_zhubing", "fh_npc_cuihuo", "fh_npc_zhenjia", "fh_npc_huojia", "fh_npc_huandou", "fh_npc_qihuo", "fh_npc_jinjia", "fh_npc_jianbao"]);
+
+/** 将敌将技能按来源归类（境域环境 / 境域魔改 / 挑战专属 / 环境威压 / 固有技） */
+export function classifyEnemySkill(skillId, { teamSkillSet = null, extraSet = null } = {}) {
+	if (!skillId) return { category: "innate", label: "固有技", isEnv: false, priority: 5 };
+	if (skillId === "fh_realm_env") return { category: "env_overview", label: "境域环境", isEnv: true, priority: 0 };
+	if (skillId === "fh_diff_pressure") return { category: "pressure", label: "环境威压", isEnv: true, priority: 3 };
+	if (skillId === "fh_bingjin") return { category: "scene", label: "场景技", isEnv: true, priority: 4 };
+	if (teamSkillSet?.has(skillId)) return { category: "realm_team", label: "境域环境", isEnv: true, priority: 1 };
+	if (skillId.startsWith("fh_boss_")) return { category: "realm_boss", label: "境域环境", isEnv: true, priority: 1 };
+	if (skillId.startsWith("fh_egg_")) return { category: "challenge", label: "事件词缀", isEnv: true, priority: 2 };
+	if (skillId.startsWith("fh_npc_relic_")) return { category: "challenge", label: "镇店秘宝", isEnv: true, priority: 2 };
+	if (CHALLENGE_NPC_SKILL_SET.has(skillId)) return { category: "challenge", label: "挑战专属", isEnv: true, priority: 2 };
+	if (skillId.startsWith("fh_npc_")) return { category: "variant", label: "境域魔改", isEnv: true, priority: 2 };
+	if (extraSet?.has(skillId)) return { category: "variant", label: "境域附加", isEnv: true, priority: 2 };
+	return { category: "innate", label: "固有技", isEnv: false, priority: 5 };
+}
+
+/** 格式化烽火威压的具体生效数值描述（供战前侦察与敌将详情使用） */
+export function formatPressureDesc(pressure, adaptiveInfo = null) {
+	if (!pressure || (!pressure.turnDraw && !pressure.extraSlash && !pressure.maxHandBonus)) {
+		return lib.translate?.fh_diff_pressure_info || "";
+	}
+	const parts = [];
+	if (pressure.turnDraw > 0) parts.push(`摸牌阶段摸牌数 +${pressure.turnDraw}`);
+	if (pressure.extraSlash > 0) parts.push(`出牌阶段【杀】次数 +${pressure.extraSlash}`);
+	if (pressure.maxHandBonus > 0) parts.push(`手牌上限 +${pressure.maxHandBonus}`);
+	const adText = adaptiveInfo?.active ? `（含将灵威压补强：战力分 ${adaptiveInfo.score}，血量 +${adaptiveInfo.hpBonusPct}%${adaptiveInfo.extraArmor > 0 ? `、+${adaptiveInfo.extraArmor}甲` : ""}）` : "";
+	return `【环境威压】锁定技。本将生效压制：${parts.join("，")}。${adText}`;
+}
+
+/** 构建当前战斗的境域与环境总览数据（战前侦察、战内敌将挂载与 HUD 敌方情报共用） */
+export function buildBattleEnvSummary(run, battle) {
+	const diffCfg = DIFFICULTIES[run?.difficulty] || DIFFICULTIES.easy;
+	const floor = run?.floor || 1;
+	const isHighTier = floor >= diffCfg.highTierFloor;
+	const realm = REALM_MAP[run?.currentRealmId] || REALM_MAP.huangjin;
+	const kind = battle?.kind || "normal";
+
+	const realmTeamSkillIds = [];
+	if (isHighTier) realmTeamSkillIds.push(...(realm.highTeamSkills || []));
+	else if (realm.midFloor && floor >= realm.midFloor) realmTeamSkillIds.push(...(realm.midTeamSkills || []));
+	else realmTeamSkillIds.push(...(realm.lowTeamSkills || []));
+	const uniqueRealmTeam = [...new Set(realmTeamSkillIds.filter(Boolean))];
+
+	const isEliteOrBoss = kind === "boss" || kind === "elite" || Boolean(battle?.elite);
+	let tierLabel = isHighTier ? "高层境域环境" : realm.midFloor && floor >= realm.midFloor ? "中层境域环境" : "常规境域环境";
+	let envDesc = isHighTier ? realm.highDesc || realm.lowDesc || "" : realm.lowDesc || "";
+	let teamSkillsActive = isEliteOrBoss && uniqueRealmTeam.length > 0;
+	let activeTeamSkillIds = teamSkillsActive ? uniqueRealmTeam : [];
+	let teamSkillsNote = "";
+
+	if (kind === "huarong") {
+		tierLabel = "特殊彩蛋战";
+		envDesc = "华容道特殊战：固定 4 血五虎将齐聚，全员共享【五虎】羁绊并携带专属神兵坐骑（不吃常规境域词缀与血量膨胀）。";
+		teamSkillsActive = true;
+		activeTeamSkillIds = ["fh_egg_wuhu"];
+		teamSkillsNote = "本战全员共享彩蛋羁绊【五虎】。";
+	} else if (kind === "rob") {
+		tierLabel = "商铺挑战战";
+		envDesc = "黑市挑战战：不触发本境全队词缀，但商铺掌柜持有专属挑战技能与压箱底秘宝，随行护卫可触发本境魔改。";
+		teamSkillsActive = false;
+		activeTeamSkillIds = [];
+		teamSkillsNote = "商铺挑战不附加本境全队词缀，重点留意掌柜专属技能与镇店秘宝。";
+	} else if (kind === "recruit") {
+		tierLabel = "名将降伏试炼";
+		envDesc = "招募台试炼战：不触发本境全队词缀，试炼名将持有【试炼】减伤并披甲上阵，护卫可触发本境魔改。";
+		teamSkillsActive = false;
+		activeTeamSkillIds = [];
+		teamSkillsNote = "降伏试炼不附加本境全队词缀，主目标持有【试炼】减伤。";
+	} else if (isEliteOrBoss) {
+		if (activeTeamSkillIds.length) {
+			teamSkillsNote = `本战已激活全队境域环境技能：${activeTeamSkillIds.map(id => `【${lib.translate?.[id] || id}】`).join("")}（标明免词缀的特殊单位除外）。`;
+		} else {
+			teamSkillsNote = kind === "boss" ? "本层本境无全队共享词缀，重点留意首领专属与魔改随从技能。" : "本层本境无全队共享词缀，注意敌将魔改与威压加成。";
+		}
+	} else {
+		if (uniqueRealmTeam.length) {
+			teamSkillsNote = `普通战不触发全队境域词缀（${uniqueRealmTeam.map(id => `【${lib.translate?.[id] || id}】`).join("")} 仅在精英/首领战激活），但本境魔改敌将与场景规则仍生效。`;
+		} else {
+			teamSkillsNote = "普通战不触发首领词缀，本境魔改敌将与战场场景规则仍生效。";
+		}
+	}
+
+	const teamSkillDetails = activeTeamSkillIds.map(id => ({
+		id,
+		name: lib.translate?.[id] || id,
+		desc: lib.translate?.[`${id}_info`] || "",
+	}));
+
+	return {
+		realmId: realm.id,
+		realmName: realm.name,
+		plaque: realm.plaque || "",
+		accent: realm.accent || "#d4aa60",
+		floor,
+		difficulty: run?.difficulty || "easy",
+		difficultyName: diffCfg.name || "",
+		isHighTier,
+		battleKind: kind,
+		tierLabel,
+		envDesc,
+		realmTeamSkillIds: uniqueRealmTeam,
+		teamSkillIds: activeTeamSkillIds,
+		teamSkillDetails,
+		teamSkillsActive,
+		teamSkillsNote,
+		bingjinRound: BINGJIN_ROUND,
+		maxPublicShuffles: MAX_PUBLIC_SHUFFLES,
+	};
+}
+
 /** 预览某场战斗敌方简报（供战前备战面板显示），并冻结阵容确保侦察与开战一致 */
 export function previewEnemySummary(run, battle) {
 	const cell = battle.r != null && battle.c != null ? run.map?.grid?.[battle.r]?.[battle.c] : null;
@@ -747,17 +859,49 @@ export function previewEnemySummary(run, battle) {
 		meLabel: lib.translate?.[run.selectedGeneral] || "我方主将",
 	});
 	battle._seatingPlan = seating;
+	const envSummary = buildBattleEnvSummary(run, battle);
+	battle._envSummary = envSummary;
+	const teamSkillSet = new Set(envSummary.teamSkillIds || []);
+
 	return battle._frozenSpecs.map((s, idx) => {
+		const rawInnate = getCharacterInnateSkills(s.charId);
 		const { keptInnate, extra } = resolveEffectiveEnemySkills(s.charId, s);
-		// 自定义 NPC 与魔改角色展示全部实际生效技能，常规武将重点展示附加/境域技能（避免冗长）
+		const keptSet = new Set(keptInnate);
+		const removedInnateNames = rawInnate
+			.filter(id => !keptSet.has(id))
+			.map(id => lib.translate?.[id] || id)
+			.filter(Boolean);
+		const extraSet = new Set(extra);
+
+		const makeSkillDetail = id => {
+			const cls = classifyEnemySkill(id, { teamSkillSet, extraSet });
+			const desc = id === "fh_diff_pressure" ? formatPressureDesc(s.pressure, s.adaptiveInfo) : lib.translate?.[`${id}_info`] || "";
+			return {
+				id,
+				name: lib.translate?.[id] || id,
+				desc,
+				isCustom: id.startsWith("fh_") || extraSet.has(id),
+				isEnv: cls.isEnv,
+				isTeamEnv: cls.category === "realm_team",
+				category: cls.category,
+				tagLabel: cls.label,
+				priority: cls.priority,
+			};
+		};
+
+		// 完整分类：环境/境域/魔改/挑战/威压技能（用于卡片高亮与详情弹窗） + 保留的武将固有技能
+		const envSkillIds = [...new Set([...(s.charId?.startsWith("fh_npc_") ? keptInnate : []), ...extra])];
+		const envSkillDetails = envSkillIds
+			.map(makeSkillDetail)
+			.sort((a, b) => a.priority - b.priority);
+		const innateSkillDetails = keptInnate
+			.filter(id => !envSkillIds.includes(id))
+			.map(makeSkillDetail);
+
+		// 卡片快捷标签列表：展示全部环境技能（含威压之外的全部境域/魔改/挑战技，若需看威压与固有技可点开详情）
 		const showInnate = s.charId?.startsWith("fh_npc_") || s.isVariant ? keptInnate : [];
-		const visibleIds = [...new Set([...showInnate, ...extra])].filter(id => id !== "fh_diff_pressure");
-		const skillDetails = visibleIds.map(id => ({
-			id,
-			name: lib.translate?.[id] || id,
-			desc: lib.translate?.[`${id}_info`] || "",
-			isCustom: id.startsWith("fh_") || extra.includes(id),
-		}));
+		const visibleIds = [...new Set([...extra, ...showInnate])].filter(id => id !== "fh_diff_pressure");
+		const skillDetails = visibleIds.map(makeSkillDetail).sort((a, b) => a.priority - b.priority);
 		const startEquips = (s.startEquips || [])
 			.map(eq => {
 				const rn = resolveAvailableCardName(Array.isArray(eq) ? eq[2] : eq?.name);
@@ -773,6 +917,8 @@ export function previewEnemySummary(run, battle) {
 			startHand: 4 + (s.extraDraw || 0),
 			turnDraw: s.pressure?.turnDraw || 0,
 			extraSlash: s.pressure?.extraSlash || 0,
+			maxHandBonus: s.pressure?.maxHandBonus || 0,
+			pressure: s.pressure ? { ...s.pressure } : null,
 			seatNum: seatInfo?.seatNum ?? idx + 2,
 			position: seatInfo?.position ?? idx + 1,
 			isFirstActor: Boolean(seatInfo?.isFirstActor),
@@ -784,6 +930,9 @@ export function previewEnemySummary(run, battle) {
 			adaptiveInfo: s.adaptiveInfo || null,
 			skills: skillDetails.map(d => d.name),
 			skillDetails,
+			envSkillDetails,
+			innateSkillDetails,
+			removedInnateNames,
 			shopStockCount: Array.isArray(s.shopCardStock) ? s.shopCardStock.length : null,
 		};
 	});
@@ -899,19 +1048,35 @@ function clearControlBarSafely() {
 	}
 }
 
+/** 强制关闭托管状态并同步清除所有 DOM 托管标记（不依赖可能因 hidden/paused2 静默返回的 ui.click.auto） */
+export function forceDisableAutoPlay() {
+	_status.auto = false;
+	if ("_swipeorigin" in _status) {
+		delete _status._swipeorigin;
+	}
+	if (game?.notMe) {
+		game.notMe = false;
+	}
+	try {
+		ui?.arena?.classList?.remove?.("auto");
+		ui?.auto?.classList?.remove?.("glow");
+		ui?.shortcut?.autobutton?.classList?.remove?.("active");
+		if (ui?.control && typeof ui.control.show === "function") {
+			ui.control.show();
+		}
+	} catch {
+		// 忽略 DOM 未就绪异常
+	}
+}
+
 /** 战后立即切回探索/地图层（0ms 无刷新隐藏原生战场、清理 HUD 与弹窗） */
 export function teardownBattleToOverlay() {
+	delete _status.fhBattleEnv;
 	detachWashListener();
 	unmountBattleHud();
 	restorePrivatePileEnginePatches();
 	restoreFenghuoBattleComfortPatches();
-	try {
-		if (_status.auto && typeof ui?.click?.auto === "function") {
-			ui.click.auto();
-		}
-	} catch {
-		_status.auto = false;
-	}
+	forceDisableAutoPlay();
 	try {
 		game.stopCountChoose?.();
 		game.uncheck?.();
@@ -1083,8 +1248,9 @@ export function resetArenaForNextBattle() {
 					}
 				}
 			}
-			ui.arena.classList.remove("choose-character", "single-handcard", "thrownhighlight", "nome", "decadeUI-pause");
+			ui.arena.classList.remove("choose-character", "single-handcard", "thrownhighlight", "nome", "decadeUI-pause", "auto");
 		}
+		forceDisableAutoPlay();
 		// 防止十周年 UI 每次 ui.create.me 重复追加 resize 监听器
 		if (typeof _status.fhBaseBodySensorLen === "number" && Array.isArray(window?.decadeUI?.bodySensor?.callbacks) && window.decadeUI.bodySensor.callbacks.length > _status.fhBaseBodySensorLen) {
 			window.decadeUI.bodySensor.callbacks.length = _status.fhBaseBodySensorLen;
@@ -1208,6 +1374,8 @@ export async function launchBattle(run, battle, startEvent = null) {
 	_status.fhWuhuDrawRound = 0;
 	_status.fhBattleCount = (_status.fhBattleCount || 0) + 1;
 	_status.over = false;
+	// 开战前强制清除任何残留托管态与手势起点（含第 1 场战斗与战前滑动残留）
+	forceDisableAutoPlay();
 
 	let resolveBattleExit = null;
 	const battleExitPromise = new Promise(resolve => {
@@ -1250,6 +1418,7 @@ export async function launchBattle(run, battle, startEvent = null) {
 	if (ui.arena) ui.arena.style.display = "";
 	if (ui.system) ui.system.style.display = "";
 	game.prepareArena(totalSeats);
+	forceDisableAutoPlay();
 	attachHorizontalWheelSupport();
 	// 必须先为每名角色分配唯一 playerid 并注册到 game.playerMap：
 	// 否则 player.addSkillTrigger 中 `if (info.trigger && this.playerid)` 会跳过全部触发技，
@@ -1412,6 +1581,14 @@ export async function launchBattle(run, battle, startEvent = null) {
 		recordStat("deputyUsed", 1, true, run.difficulty);
 	}
 
+	// 构建本场境域环境总览并挂载至 _status 与全部敌将，确保战内点开任意敌将都能直接看到境域与环境技能信息
+	const battleEnv = buildBattleEnvSummary(run, battle);
+	const representativeAdaptive = enemySpecs.find(s => s.adaptiveInfo?.active)?.adaptiveInfo || null;
+	if (representativeAdaptive) {
+		battleEnv.adaptiveInfo = representativeAdaptive;
+	}
+	_status.fhBattleEnv = battleEnv;
+
 	// 按 seating.enemyAssignments 分配敌方物理座位（支持 replaceSkills / removeSkillNames / fh_diff_pressure 与自定义展示名）
 	for (const assign of seating.enemyAssignments) {
 		const { spec, position } = assign;
@@ -1423,6 +1600,9 @@ export async function launchBattle(run, battle, startEvent = null) {
 		ep._fhIsBoss = !!spec.isBoss;
 		ep._fhDisplayName = spec.label || "";
 		ep._fhPressure = spec.pressure ? { ...spec.pressure } : null;
+		ep._fhAdaptiveInfo = spec.adaptiveInfo || null;
+		ep._fhVariantNote = spec.variantNote || "";
+		ep._fhBattleEnv = battleEnv;
 		ep.init(spec.charId);
 		if (spec.label && lib.translate?.[spec.charId] !== spec.label && ep.node?.name) {
 			try {
@@ -1432,9 +1612,14 @@ export async function launchBattle(run, battle, startEvent = null) {
 			}
 		}
 		// 同步移除被境域魔改替换/剔除的原武将固有技能
+		const rawInnate = getCharacterInnateSkills(spec.charId);
 		const { keptInnate, extra } = resolveEffectiveEnemySkills(spec.charId, spec);
+		const keepSet = new Set(keptInnate);
+		ep._fhRemovedSkillNames = rawInnate
+			.filter(id => !keepSet.has(id))
+			.map(id => lib.translate?.[id] || id)
+			.filter(Boolean);
 		if (spec.replaceSkills || spec.removeSkills?.length || spec.removeSkillNames?.length) {
-			const keepSet = new Set(keptInnate);
 			for (const sk of [...(Array.isArray(ep.skills) ? ep.skills : [])]) {
 				if (!keepSet.has(sk)) ep.removeSkill(sk);
 			}
@@ -1451,9 +1636,12 @@ export async function launchBattle(run, battle, startEvent = null) {
 		ep._fhStartEquips = Array.isArray(spec.startEquips) ? spec.startEquips.slice() : [];
 		ep.setIdentity(spec.isBoss ? "首" : "敌");
 		ep.node.identity.dataset.color = "fan";
+		ep._fhEnvSkillIds = [...new Set([...(spec.charId?.startsWith("fh_npc_") ? keptInnate : []), ...extra])];
+		ep._fhTeamSkillIds = battleEnv.teamSkillIds.filter(id => extra.includes(id));
 		for (const sk of extra) {
 			if (lib.skill[sk]) ep.addSkill(sk);
 		}
+		if (lib.skill?.fh_realm_env) ep.addSkill("fh_realm_env");
 		ep.addSkill("fh_bingjin");
 		if (lib.skill?.fh_enemy_tactics) ep.addSkill("fh_enemy_tactics");
 		ep._fhExtraDraw = spec.extraDraw || 0;

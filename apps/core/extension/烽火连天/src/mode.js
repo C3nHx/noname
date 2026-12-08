@@ -7,7 +7,7 @@ import { buildAllSkillsAndTranslate, buildCustomCharacters, registerFenghuoRunti
 import { calcFenghuoAttitude } from "./battle/enemyAi.js";
 import { buildEnemySpecs, checkFenghuoResult, launchBattle, resetArenaForNextBattle, teardownBattleToOverlay, unwindPreviousBattleLoop } from "./battle/controller.js";
 import { resolveArtUrl, SCENE_ART } from "./ui/art.js";
-import { ensureStyleLoaded, getOverlayHost, leaveFenghuoViewportMode } from "./ui/components.js";
+import { ensureStyleLoaded, getOverlayHost, isolateOverlayFromEngineGestures, leaveFenghuoViewportMode } from "./ui/components.js";
 import { renderLobbyView, renderRunEndView } from "./ui/lobbyView.js";
 import { renderMapView } from "./ui/mapView.js";
 
@@ -46,15 +46,15 @@ export const SPLASH_DATA_URL =
 			<text x="300" y="335" text-anchor="middle" font-size="108" font-weight="bold" fill="url(#gold)" font-family="serif" letter-spacing="18">烽火</text>
 			<text x="300" y="465" text-anchor="middle" font-size="108" font-weight="bold" fill="url(#gold)" font-family="serif" letter-spacing="18">连天</text>
 			<line x1="140" y1="510" x2="460" y2="510" stroke="#d4aa60" stroke-opacity="0.5" stroke-width="1.5"/>
-			<text x="300" y="552" text-anchor="middle" font-size="22" fill="#f3dfb6" font-family="sans-serif" letter-spacing="5">DBG · ROGUELIKE · PVE</text>
-			<text x="300" y="740" text-anchor="middle" font-size="21" fill="#d4be96" font-family="sans-serif">57 全量将灵 · 24 件装备 · 点将令</text>
-			<text x="300" y="782" text-anchor="middle" font-size="18" fill="#a89068" font-family="sans-serif">157 道具 · 11 套装 · 24 重主题境域</text>
+			<text x="300" y="552" text-anchor="middle" font-size="22" fill="#f3dfb6" font-family="serif" letter-spacing="8">二十四重幻境</text>
+			<text x="300" y="740" text-anchor="middle" font-size="21" fill="#d4be96" font-family="serif" letter-spacing="4">将灵随行 · 奇宝百炼</text>
+			<text x="300" y="782" text-anchor="middle" font-size="18" fill="#a89068" font-family="serif" letter-spacing="4">闻香入梦 · 纵横烽烟</text>
 		</svg>`
 	);
 
 export function createFenghuoModeConfig() {
 	const { pack, trans: charTrans } = buildCustomCharacters();
-	const { skill, translate: skillTrans } = buildAllSkillsAndTranslate();
+	const { skill, translate: skillTrans, dynamicTranslate } = buildAllSkillsAndTranslate();
 
 	return {
 		name: MODE_NAME,
@@ -64,6 +64,7 @@ export function createFenghuoModeConfig() {
 			fenghuo_custom: pack,
 		},
 		skill,
+		dynamicTranslate,
 		translate: {
 			...charTrans,
 			...skillTrans,
@@ -107,6 +108,7 @@ export function createFenghuoModeConfig() {
 					root = document.createElement("div");
 					root.id = "fh-root";
 					root.className = "fh-root";
+					isolateOverlayFromEngineGestures(root);
 					getOverlayHost().appendChild(root);
 
 					selected = await new Promise(resolveBattle => {

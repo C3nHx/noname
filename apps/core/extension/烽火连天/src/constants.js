@@ -34,7 +34,7 @@ export const DIFFICULTIES = {
 		silverElite: [55, 85],
 		silverBoss: [100, 145],
 		highTierFloor: 99,
-		desc: "共 3 层地图，我方 0 号位先手，敌方数值柔和，适合熟悉私人牌堆与套装构筑。",
+		desc: "共 3 层地图，我方先手，敌方数值柔和，适合熟悉玩法与构筑。",
 	},
 	normal: {
 		id: "normal",
@@ -66,7 +66,7 @@ export const DIFFICULTIES = {
 		silverElite: [65, 98],
 		silverBoss: [120, 170],
 		highTierFloor: 5,
-		desc: "共 5 层地图，我方 0 号位先手，敌方血量与起手牌随层数递增，第 5 层启用高层境域词缀。",
+		desc: "共 5 层地图，我方先手，敌方血量与起手牌随层数递增，第 5 层启用高层境域词缀。",
 	},
 	hard: {
 		id: "hard",

@@ -1,6 +1,6 @@
 // 场景技「兵尽」、12 个副将/骑兵技、以及全部 24 个「境」BOSS 与高低层通用技能（全 Async Content；将灵与装备技位于 spiritSkills.js）
 import { lib, game, get, _status } from "noname";
-import { BINGJIN_ROUND } from "../constants.js";
+import { BINGJIN_ROUND, MAX_PUBLIC_SHUFFLES } from "../constants.js";
 import { pickOne, randInt } from "../core/helpers.js";
 import { cleanRevivedPlayerState, hasDamageNature, isLinkedDamage, reduceDamage } from "./damageUtils.js";
 import { pickLeastValuableCard, pickSmartDiscardCard, pickSmartEnemyTarget } from "./enemyAi.js";
@@ -8,13 +8,20 @@ import { pickLeastValuableCard, pickSmartDiscardCard, pickSmartEnemyTarget } fro
 const TYPE_LABEL = { basic: "本", trick: "囊", equip: "备" };
 
 export const realmSkills = {
+	// ======================== 境域环境总览（仅挂于敌将，展示当前境域词缀与场景规则） ========================
+	fh_realm_env: {
+		charlotte: true,
+		superCharlotte: true,
+		unique: true,
+	},
+
 	// ======================== 高难与将灵威压通用压制技 ========================
 	fh_diff_pressure: {
 		charlotte: true,
 		superCharlotte: true,
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		mod: {
 			cardUsable(card, player, num) {
 				if (card?.name !== "sha") return num;
@@ -53,7 +60,7 @@ export const realmSkills = {
 	fh_dep_yicong: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		mod: {
 			globalTo: (_from, to, dist) => (to.hp <= 2 ? dist + 1 : dist),
 		},
@@ -115,7 +122,7 @@ export const realmSkills = {
 	fh_dep_wudang_sk: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		mod: { targetInRange: card => (card?.name === "sha" ? true : undefined) },
 		trigger: { source: "damageSource" },
 		filter: e => e.num > 0,
@@ -202,7 +209,7 @@ export const realmSkills = {
 	fh_boss_zhangrang_limit: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		// 严格还原 BWIKI：主将出牌阶段获得牌后手牌超过 10 张，或本回合对张让造成伤害超过 5 点，不能再用牌指定目标
 		trigger: { global: ["damageEnd", "gainAfter", "phaseAfter"] },
 		filter(event, player, name) {
@@ -335,6 +342,10 @@ export const realmSkills = {
 			dead.side = player.side;
 			dead.identity = "fan";
 			dead.setIdentity("尸魃");
+			dead._fhDisplayName = "黄天尸魃";
+			dead._fhBattleEnv = player._fhBattleEnv || _status.fhBattleEnv || null;
+			dead._fhEnvSkillIds = ["fh_boss_shiba_sk"];
+			if (lib.skill?.fh_realm_env) dead.addSkill("fh_realm_env");
 			cleanRevivedPlayerState(dead);
 			await dead.draw(2);
 			game.log(player, "发动【秽土】，将", dead, "复生为【黄天尸魃】！");
@@ -343,7 +354,7 @@ export const realmSkills = {
 	fh_boss_shiba_sk: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		priority: 4, // 限伤至 1 优先于免费 -1 减伤
 		mod: {
 			maxHandcard: (player, num) => num + (player.storage.fh_shiba_maxh || 0),
@@ -661,7 +672,7 @@ export const realmSkills = {
 	fh_boss_bihu: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		trigger: { target: "useCardToBefore", player: "gainAfter", global: "phaseAfter" },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return Boolean(player.storage.fh_bihu_gained);
@@ -858,7 +869,7 @@ export const realmSkills = {
 	fh_boss_nizhuan: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		trigger: { global: "gameStart", target: "useCardToBefore" },
 		filter(event, player, name) {
 			if (name === "gameStart") return true;
@@ -913,7 +924,7 @@ export const realmSkills = {
 	fh_boss_bingying: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		trigger: { player: ["useCardAfter", "phaseEnd", "phaseUseBegin"] },
 		filter(_e, player, name) {
 			if (name === "phaseUseBegin") return Boolean(player.storage.fh_by_last || player.storage.fh_by_mark);
@@ -1104,7 +1115,7 @@ export const realmSkills = {
 	fh_boss_ding: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		trigger: { target: "useCardToBefore", player: "damageEnd", global: "phaseAfter" },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return Boolean(player.storage.fh_ding_hurt);
@@ -1207,7 +1218,7 @@ export const realmSkills = {
 	fh_boss_zhanyong: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		trigger: { player: ["useCard", "phaseAfter"], source: "damageBegin2" },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return (player.storage.fh_zy_cnt || 0) > 0;
@@ -1352,7 +1363,7 @@ export const realmSkills = {
 	fh_npc_zhaozhong_sk: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		trigger: { global: ["useCard", "phaseAfter"], player: "damageEnd" },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return (player.storage.fh_zz_ref || 0) > 0;
@@ -1413,7 +1424,7 @@ export const realmSkills = {
 	fh_boss_tianze: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		trigger: { global: ["useCard", "phaseAfter"] },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return Boolean(player.storage.fh_tz_used);
@@ -1435,7 +1446,7 @@ export const realmSkills = {
 	fh_npc_miheng_kuangcai: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		mod: {
 			cardUsable: () => Infinity,
 			targetInRange: () => true,
@@ -1576,7 +1587,7 @@ export const realmSkills = {
 	fh_npc_miheng_shejian: {
 		forced: true,
 		silent: true,
-		popup: false,
+		direct: true,
 		usable: 1,
 		trigger: { target: "useCardToTargeted" },
 		filter: (e, p) => e.player && e.player !== p && e.player.side !== p.side && e.player.isAlive() && p.countCards("h") >= 1 && p.countCards("h") <= 4,
@@ -1733,8 +1744,12 @@ export const realmSkills = {
 };
 
 export const realmTranslate = {
+	fh_realm_env: "境域环境",
+	fh_realm_env_ab: "【境域环境】",
+	fh_realm_env_info: "【境域环境】展示当前所在境域规则、敌将生效的环境/魔改技能及战场【兵尽】与洗牌上限。",
 	fh_diff_pressure: "烽火威压",
-	fh_diff_pressure_info: "高难与将灵威压成长技：按当前难度、层数与将灵战力提升摸牌阶段摸牌数、手牌上限或出【杀】次数。",
+	fh_diff_pressure_ab: "【烽火威压】",
+	fh_diff_pressure_info: "【环境威压】锁定技。按当前难度、层数与将灵战力提升敌方摸牌阶段摸牌数、手牌上限或出【杀】次数。",
 	fh_bingjin: "兵尽",
 	fh_bingjin_info: "场景技。当牌局轮数大于 10 后，每名角色回合结束时失去 1 点体力。",
 	fh_dep_yicong: "义从",
@@ -1957,4 +1972,50 @@ export const realmTranslate = {
 	fh_npc_dog_sk_info: "锁定技。红色【杀】对你无效。",
 	fh_npc_nianshou_sk: "避雷",
 	fh_npc_nianshou_sk_info: "锁定技。你免疫雷属性伤害。",
+};
+
+/** 境域与环境技能的动态翻译（兼容原版气泡、十周年 UI 全皮肤、千幻聆音与战内 HUD） */
+export const realmDynamicTranslate = {
+	fh_realm_env(player) {
+		const env = player?._fhBattleEnv || _status.fhBattleEnv;
+		if (!env) return realmTranslate.fh_realm_env_info;
+		const lines = [];
+		const plaque = env.plaque ? ` · ${env.plaque}` : "";
+		lines.push(`【${env.realmName}${plaque}】第 ${env.floor} 层（${env.tierLabel || (env.isHighTier ? "高层环境" : "常规环境")}）。`);
+		if (env.envDesc) {
+			lines.push(`境域规则：${env.envDesc}`);
+		}
+		if (env.teamSkillsNote) {
+			lines.push(env.teamSkillsNote);
+		}
+		if (player?._fhVariantNote) {
+			lines.push(`本将魔改：${player._fhVariantNote}。`);
+		}
+		const envSkillIds = Array.isArray(player?._fhEnvSkillIds) ? player._fhEnvSkillIds.filter(id => id && id !== "fh_realm_env") : [];
+		if (envSkillIds.length) {
+			const names = [...new Set(envSkillIds.map(id => lib.translate?.[id] || id))];
+			lines.push(`本将生效环境技：${names.map(n => `【${n}】`).join("")}。`);
+		}
+		const removedNames = Array.isArray(player?._fhRemovedSkillNames) ? player._fhRemovedSkillNames.filter(Boolean) : [];
+		if (removedNames.length) {
+			lines.push(`本境移除/替换原技：${removedNames.map(n => `【${n}】`).join("")}。`);
+		}
+		const roundNow = typeof game?.roundNumber === "number" ? game.roundNumber : 0;
+		const shuffleNow = typeof game?.shuffleNumber === "number" ? game.shuffleNumber : 0;
+		lines.push(`场景技【兵尽】：超过 ${BINGJIN_ROUND} 轮后每名角色回合结束失去 1 点体力（当前第 ${roundNow} 轮）；公共牌堆洗牌超过 ${MAX_PUBLIC_SHUFFLES} 次判负（当前 ${shuffleNow}/${MAX_PUBLIC_SHUFFLES} 次）。`);
+		return lines.join(" ");
+	},
+	fh_diff_pressure(player) {
+		const p = player?._fhPressure;
+		if (!p || (!p.turnDraw && !p.extraSlash && !p.maxHandBonus)) {
+			return realmTranslate.fh_diff_pressure_info;
+		}
+		const parts = [];
+		if (p.turnDraw > 0) parts.push(`摸牌阶段摸牌数 +${p.turnDraw}`);
+		if (p.extraSlash > 0) parts.push(`出牌阶段【杀】使用次数 +${p.extraSlash}`);
+		if (p.maxHandBonus > 0) parts.push(`手牌上限 +${p.maxHandBonus}`);
+		const ad = player?._fhAdaptiveInfo;
+		const adText = ad?.active ? `（已含将灵威压补强：战力分 ${ad.score}，血量 +${ad.hpBonusPct}%${ad.extraArmor > 0 ? `、+${ad.extraArmor}甲` : ""}）` : "";
+		return `【环境威压】锁定技。本将当前生效压制：${parts.join("，")}。${adText}`;
+	},
 };

@@ -5,7 +5,7 @@ import { ITEMS } from "../data/items.js";
 import { privatePileSkills, privatePileTranslate } from "./privatePile.js";
 import { setSkills, setTranslate } from "./setSkills.js";
 import { ITEM_SKILL_BINDINGS, itemSkills, itemTranslate } from "./itemSkills.js";
-import { realmSkills, realmTranslate } from "./realmSkills.js";
+import { realmDynamicTranslate, realmSkills, realmTranslate } from "./realmSkills.js";
 import { spiritSkills, spiritTranslate } from "./spiritSkills.js";
 import { npcSkills, npcTranslate } from "./npcSkills.js";
 import { enemyAiSkills, enemyAiTranslate } from "./enemyAi.js";
@@ -66,7 +66,10 @@ export function buildCustomCharacters() {
 	return { pack, trans };
 }
 
-/** 汇总所有技能与翻译（含从 157 件道具原文自动补全 _info） */
+/** 属于商店/铁匠挑战专属的 NPC 技能 ID 集合 */
+const CHALLENGE_NPC_SKILLS = new Set(["fh_npc_zhubing", "fh_npc_cuihuo", "fh_npc_zhenjia", "fh_npc_huojia", "fh_npc_huandou", "fh_npc_qihuo", "fh_npc_jinjia", "fh_npc_jianbao"]);
+
+/** 汇总所有技能、翻译与动态翻译（含从 157 件道具原文自动补全 _info，以及境域/环境技能前缀与全名保护） */
 export function buildAllSkillsAndTranslate() {
 	const skill = {
 		...privatePileSkills,
@@ -86,7 +89,10 @@ export function buildAllSkillsAndTranslate() {
 		...npcTranslate,
 		...enemyAiTranslate,
 	};
-	for (const sk of Object.values(skill)) {
+	const dynamicTranslate = {
+		...realmDynamicTranslate,
+	};
+	for (const [id, sk] of Object.entries(skill)) {
 		// 补齐限定技标准引擎元数据，确保动态注入路径也能正确显示标记与置灰状态
 		if (sk?.limited) {
 			sk.mark ??= true;
@@ -97,6 +103,25 @@ export function buildAllSkillsAndTranslate() {
 				player.storage[skillId] = false;
 			};
 		}
+		// 为敌方境域/环境/魔改/挑战技能统一补齐分类前缀与 _ab（避免原版 nodeintro 截断 >2 字技能名）
+		const isEnvSkill = id.startsWith("fh_boss_") || id.startsWith("fh_npc_") || id.startsWith("fh_egg_") || id === "fh_realm_env" || id === "fh_diff_pressure";
+		if (isEnvSkill) {
+			const cnName = translate[id];
+			if (typeof cnName === "string" && cnName.length > 2 && !translate[`${id}_ab`]) {
+				translate[`${id}_ab`] = `【${cnName}】`;
+			}
+			const infoKey = `${id}_info`;
+			const rawInfo = translate[infoKey];
+			if (typeof rawInfo === "string" && rawInfo && !rawInfo.startsWith("【")) {
+				if (id.startsWith("fh_boss_")) {
+					translate[infoKey] = `【境域环境】${rawInfo}`;
+				} else if (CHALLENGE_NPC_SKILLS.has(id)) {
+					translate[infoKey] = `【挑战专属】${rawInfo}`;
+				} else if (id.startsWith("fh_npc_")) {
+					translate[infoKey] = `【境域魔改】${rawInfo}`;
+				}
+			}
+		}
 	}
 	for (const item of ITEMS) {
 		const bind = ITEM_SKILL_BINDINGS[item.id];
@@ -104,10 +129,10 @@ export function buildAllSkillsAndTranslate() {
 			translate[`${bind.custom}_info`] = `【${item.name}】${item.effect}`;
 		}
 	}
-	return { skill, translate };
+	return { skill, translate, dynamicTranslate };
 }
 
-/** 将自定义武将与技能注入 lib（仅在进入 fenghuo 模式时调用，不污染其他模式） */
+/** 将自定义武将、技能与动态翻译注入 lib（仅在进入 fenghuo 模式时调用，不污染其他模式） */
 export function registerFenghuoRuntime() {
 	const { pack, trans } = buildCustomCharacters();
 	for (const [id, info] of Object.entries(pack)) {
@@ -116,11 +141,15 @@ export function registerFenghuoRuntime() {
 	for (const [k, v] of Object.entries(trans)) {
 		lib.translate[k] = v;
 	}
-	const { skill, translate } = buildAllSkillsAndTranslate();
+	const { skill, translate, dynamicTranslate } = buildAllSkillsAndTranslate();
 	for (const [id, sk] of Object.entries(skill)) {
 		if (!lib.skill[id]) lib.skill[id] = sk;
 	}
 	for (const [k, v] of Object.entries(translate)) {
 		if (!lib.translate[k]) lib.translate[k] = v;
+	}
+	lib.dynamicTranslate ??= {};
+	for (const [k, fn] of Object.entries(dynamicTranslate)) {
+		if (!lib.dynamicTranslate[k]) lib.dynamicTranslate[k] = fn;
 	}
 }

@@ -1,5 +1,5 @@
 // 将灵养成与家园锻造核心逻辑：升级/进化/升阶(SA·SS·SSA)/转生/五维属性加点/锻造/分解/洗练/战斗快照/结算发奖
-import { SPIRIT_ATTR_DEFS, SPIRIT_ATTR_PRESETS, SPIRIT_GRADE_META, SPIRIT_MAP, SPIRIT_QUALITY_MAP, SPIRIT_QUALITY_TIERS, SPIRIT_STAGE_META, SPIRITS } from "../data/spirits.js";
+import { GRADE_ORDER, SPIRIT_ATTR_DEFS, SPIRIT_ATTR_PRESETS, SPIRIT_GRADE_META, SPIRIT_MAP, SPIRIT_QUALITY_MAP, SPIRIT_QUALITY_TIERS, SPIRIT_STAGE_META, SPIRITS } from "../data/spirits.js";
 import { EQUIP_AFFIX_MAP, EQUIP_AFFIX_POOL, EQUIP_QUALITY_META, EQUIP_QUALITY_RANK, EQUIP_SLOT_MAP, FORGE_CRIT_THRESHOLD, FORGE_FURNACES, SPIRIT_EQUIP_MAP, SPIRIT_EQUIP_TEMPLATES } from "../data/spiritEquips.js";
 import { pickOne, uid } from "./helpers.js";
 import { createDefaultGrowth, getExtConfig, loadMeta, saveMeta } from "./storage.js";
@@ -26,6 +26,12 @@ export function ensureGrowth(meta) {
 	}
 	if (!meta.growth.spirits || typeof meta.growth.spirits !== "object") meta.growth.spirits = {};
 	if (!Array.isArray(meta.growth.equipBag)) meta.growth.equipBag = [];
+	if (!Array.isArray(meta.growth.favoriteSpirits)) {
+		meta.growth.favoriteSpirits = [];
+	} else {
+		meta.growth.favoriteSpirits = [...new Set(meta.growth.favoriteSpirits.filter(id => typeof id === "string" && id !== "none" && !!SPIRIT_MAP[id]))];
+	}
+	if (typeof meta.growth.lastSpiritId !== "string") meta.growth.lastSpiritId = "";
 	// 将旧存档已洗出的装备词条数值同步对齐至最新 EQUIP_AFFIX_MAP 数值表，防止残留旧版绝版超模数值
 	for (const eq of meta.growth.equipBag) {
 		if (!Array.isArray(eq?.affixes)) continue;
@@ -252,6 +258,133 @@ export function getSpiritSkillText(spiritDef, blockKey, state) {
 /** 按品质档位计算数值强度等级（0=普通, 1=稀有, 2=史诗, 3=传说） */
 export function getQualityTierIndex(qualityKey) {
 	return SPIRIT_QUALITY_MAP[qualityKey]?.index ?? 0;
+}
+
+const SPIRIT_GRADE_RANK = Object.fromEntries(GRADE_ORDER.map((g, i) => [g, i]));
+const SPIRIT_BASE_INDEX = Object.fromEntries(SPIRITS.map((s, i) => [s.id, i]));
+
+/** 获取已收藏的将灵 ID 列表 */
+export function getFavoriteSpiritIds(meta) {
+	const g = ensureGrowth(meta);
+	return g.favoriteSpirits.slice();
+}
+
+/** 判断某个将灵是否已收藏 */
+export function isSpiritFavorite(meta, spiritId) {
+	if (!spiritId || spiritId === "none") return false;
+	const g = ensureGrowth(meta);
+	return g.favoriteSpirits.includes(spiritId);
+}
+
+/** 切换将灵收藏状态并立即持久化 */
+export function toggleSpiritFavorite(meta, spiritId) {
+	if (!spiritId || spiritId === "none" || !SPIRIT_MAP[spiritId]) {
+		return { ok: false, favorite: false, count: 0, msg: "无将灵不支持收藏" };
+	}
+	const g = ensureGrowth(meta);
+	const idx = g.favoriteSpirits.indexOf(spiritId);
+	let favorite;
+	if (idx !== -1) {
+		g.favoriteSpirits.splice(idx, 1);
+		favorite = false;
+	} else {
+		g.favoriteSpirits.unshift(spiritId);
+		favorite = true;
+	}
+	saveMeta(meta);
+	const name = SPIRIT_MAP[spiritId]?.name || spiritId;
+	return {
+		ok: true,
+		favorite,
+		count: g.favoriteSpirits.length,
+		msg: favorite ? `已收藏【${name}】，将优先置顶展示` : `已取消收藏【${name}】`,
+	};
+}
+
+/** 记录上次选中的出战将灵 ID */
+export function setLastSelectedSpirit(meta, spiritId) {
+	if (!spiritId || (spiritId !== "none" && !SPIRIT_MAP[spiritId])) return;
+	const g = ensureGrowth(meta);
+	if (g.lastSpiritId === spiritId) return;
+	g.lastSpiritId = spiritId;
+	saveMeta(meta);
+}
+
+/**
+ * 对将灵列表按「收藏置顶（可选） → 等级降序 → 品质降序 → 升阶降序 → 装备数降序 → 加点降序 → 评级 S→E」排序
+ * - 不修改原数组，也不主动污染未初始化将灵存档
+ */
+export function sortSpiritsByGrowth(meta, list = SPIRITS, { favoritesFirst = true, keepNoneLast = true } = {}) {
+	const g = ensureGrowth(meta);
+	const favSet = new Set(g.favoriteSpirits || []);
+	const rawSpirits = g.spirits || {};
+
+	const readMetrics = sp => {
+		if (!sp || sp.id === "none") {
+			return { isNone: true, fav: 0, level: -1, qualityIdx: -1, stage: -1, eqCnt: -1, attrCnt: -1, gradeRank: 99, baseIdx: SPIRIT_BASE_INDEX[sp?.id] ?? 999 };
+		}
+		const raw = rawSpirits[sp.id];
+		const level = raw?.level || 1;
+		const qualityIdx = getQualityTierIndex(raw?.quality || "common");
+		const stage = raw?.stage || 0;
+		const eqCnt = raw?.equipUids ? Object.values(raw.equipUids).filter(Boolean).length : 0;
+		const attrCnt = raw?.attrPoints ? SPIRIT_ATTR_DEFS.reduce((s, d) => s + (raw.attrPoints[d.key] || 0), 0) : 0;
+		return {
+			isNone: false,
+			fav: favSet.has(sp.id) ? 1 : 0,
+			level,
+			qualityIdx,
+			stage,
+			eqCnt,
+			attrCnt,
+			gradeRank: SPIRIT_GRADE_RANK[sp.grade] ?? 99,
+			baseIdx: SPIRIT_BASE_INDEX[sp.id] ?? 999,
+		};
+	};
+
+	const cache = new Map();
+	const getM = sp => {
+		let m = cache.get(sp.id);
+		if (!m) {
+			m = readMetrics(sp);
+			cache.set(sp.id, m);
+		}
+		return m;
+	};
+
+	return list.slice().sort((a, b) => {
+		const ma = getM(a);
+		const mb = getM(b);
+		if (keepNoneLast && ma.isNone !== mb.isNone) return ma.isNone ? 1 : -1;
+		if (favoritesFirst && ma.fav !== mb.fav) return mb.fav - ma.fav;
+		if (ma.level !== mb.level) return mb.level - ma.level;
+		if (ma.qualityIdx !== mb.qualityIdx) return mb.qualityIdx - ma.qualityIdx;
+		if (ma.stage !== mb.stage) return mb.stage - ma.stage;
+		if (ma.eqCnt !== mb.eqCnt) return mb.eqCnt - ma.eqCnt;
+		if (ma.attrCnt !== mb.attrCnt) return mb.attrCnt - ma.attrCnt;
+		if (ma.gradeRank !== mb.gradeRank) return ma.gradeRank - mb.gradeRank;
+		return ma.baseIdx - mb.baseIdx;
+	});
+}
+
+/** 获取入口默认选中的出战将灵：优先上次选中，其次收藏首个或最高等级将灵，兜底曹婴 */
+export function getDefaultSelectedSpiritId(meta) {
+	const g = ensureGrowth(meta);
+	if (g.lastSpiritId && (g.lastSpiritId === "none" || SPIRIT_MAP[g.lastSpiritId])) {
+		return g.lastSpiritId;
+	}
+	if (g.favoriteSpirits.length && SPIRIT_MAP[g.favoriteSpirits[0]]) {
+		return g.favoriteSpirits[0];
+	}
+	const sorted = sortSpiritsByGrowth(meta, SPIRITS.filter(s => s.id !== "none"), { favoritesFirst: true, keepNoneLast: true });
+	const top = sorted[0];
+	if (top) {
+		const raw = g.spirits?.[top.id];
+		if ((raw?.level || 1) > 1 || (raw?.stage || 0) > 0 || (raw?.equipUids && Object.values(raw.equipUids).some(Boolean))) {
+			return top.id;
+		}
+	}
+	return "caoying";
 }
 
 /** 升级将灵（支持 +1 / +5 / 升至当前品质上限） */

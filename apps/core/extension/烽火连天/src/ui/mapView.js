@@ -157,8 +157,8 @@ export function renderMapView(root, run, { onLaunchBattle, onExitToLobby }) {
 			const path = findPathTo(map, r, c);
 			const reachable = !isPlayer && path !== null && cell.type !== NODE_TYPES.WALL;
 			const meta = CELL_STYLE[cell.type] || CELL_STYLE[NODE_TYPES.EMPTY];
-			// 卡牌商人与宝物商人为一次性行商，不可重开或回头购买
-			const canReopen = isPlayer && !cell.cleared && [NODE_TYPES.BLACKSMITH, NODE_TYPES.RECRUIT, NODE_TYPES.TREASURE].includes(cell.type);
+			// 铁匠铺、卡牌商人与宝物商人为一次性行商：仅在尚未进店/离店前可重开盲选决策窗，进店或离店后不可回头
+			const canReopen = isPlayer && !cell.cleared && ([NODE_TYPES.RECRUIT, NODE_TYPES.TREASURE].includes(cell.type) || (isShopNodeType(cell.type) && !cell.data?.entered));
 			const cls = ["fh-cell", meta.cls, cell.cleared ? "cleared" : "", reachable || canReopen ? "reachable" : "", isPlayer ? "player" : ""].filter(Boolean).join(" ");
 
 			const labelText = cell.type === NODE_TYPES.BOSS && !cell.cleared ? realm.boss.name : cell.type === NODE_TYPES.TREASURE && cell.data?.special && !cell.cleared ? "高级宝台" : cell.cleared && cell.type !== NODE_TYPES.START && cell.type !== NODE_TYPES.EMPTY ? "已探" : meta.label;
@@ -273,7 +273,20 @@ export function renderMapView(root, run, { onLaunchBattle, onExitToLobby }) {
 		}
 		if (cell.type === NODE_TYPES.BLACKSMITH && !cell.cleared) {
 			refresh();
-			openBlacksmithModal(run, cell, { onRefresh: refresh, onStartBattle: startBattleWithPrep });
+			openBlacksmithModal(run, cell, {
+				onRefresh: refresh,
+				onStartBattle: startBattleWithPrep,
+				onProcessPrompts: runPrompts,
+				onOpenSets: () => openSetsModal(run),
+				onOpenDeck: () => openDeckModal(run),
+				onOpenBag: opts =>
+					openBagModal(run, {
+						onRefresh: opts?.onRefresh || refresh,
+						onTriggerBattle: opts?.onTriggerBattle || startBattleWithPrep,
+						onProcessPrompts: runPrompts,
+						onClose: opts?.onClose,
+					}),
+			});
 			return;
 		}
 		if (cell.type === NODE_TYPES.CARD_SHOP && !cell.cleared) {

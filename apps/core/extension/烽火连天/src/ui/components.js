@@ -1,5 +1,5 @@
 // 通用 UI 组件工具：DOM 构建器、模态框、Toast、武将头像、道具卡与卡牌徽章
-import { lib, ui } from "noname";
+import { lib, ui, _status } from "noname";
 import { QUALITY_META } from "../constants.js";
 import { SET_MAP } from "../data/sets.js";
 import { EQUIP_QUALITY_META } from "../data/spiritEquips.js";
@@ -83,6 +83,23 @@ export function getOverlayHost() {
 	return document.documentElement || document.body;
 }
 
+/** 阻断烽火覆盖层/弹窗内的触摸滑动与右键冒泡至 document，防止误触发无名杀全局手势（如默认上滑 swipe_up="auto" 托管、下滑菜单、右键暂停） */
+export function isolateOverlayFromEngineGestures(node) {
+	if (!node || typeof node.addEventListener !== "function" || node._fhGestureIsolated) return node;
+	node._fhGestureIsolated = true;
+	const stopBubble = e => {
+		if (_status && "_swipeorigin" in _status) {
+			delete _status._swipeorigin;
+		}
+		e.stopPropagation();
+	};
+	node.addEventListener("touchstart", stopBubble, { passive: true });
+	node.addEventListener("touchmove", stopBubble, { passive: true });
+	node.addEventListener("touchend", stopBubble, { passive: true });
+	node.addEventListener("contextmenu", stopBubble);
+	return node;
+}
+
 /** 同步顶层弹窗状态类（供 CSS 自动避让原生 #resource-packs-button 等浮动按钮） */
 function syncModalOpenClass() {
 	if (typeof document === "undefined") return;
@@ -145,7 +162,7 @@ export function showToast(msg, duration = 2000) {
 /** 弹出模态框，返回关闭函数（支持可选暗角场景底图 sceneBg，轻量文字模式自动忽略） */
 export function openModal({ title, subtitle = "", body, footer = null, narrow = false, closable = true, onClose = null, sceneBg = "", extraClass = "" }) {
 	const inBattle = Boolean(document.body?.classList.contains("fh-in-battle"));
-	const backdrop = el("div", { class: `fh-modal-backdrop${inBattle ? " fh-in-battle-modal" : ""}` });
+	const backdrop = isolateOverlayFromEngineGestures(el("div", { class: `fh-modal-backdrop${inBattle ? " fh-in-battle-modal" : ""}` }));
 	const close = () => {
 		backdrop.remove();
 		syncModalOpenClass();
@@ -304,22 +321,486 @@ export function renderDeckCard(card, { selected = false, extra = null, onClick =
 	);
 }
 
-/** 渲染武将信息徽章 */
-export function renderGeneralChip(charId, { selected = false, extra = null, onClick = null } = {}) {
+/** 清洗无名杀翻译文本中的 HTML 标签（保留分段换行） */
+export function stripHtmlToText(raw) {
+	if (!raw) return "";
+	return String(raw)
+		.replace(/<br\s*\/?>/gi, "\n")
+		.replace(/<\/(?:p|div|li)>/gi, "\n")
+		.replace(/<[^>]+>/g, "")
+		.replace(/&nbsp;/gi, " ")
+		.replace(/&lt;/gi, "<")
+		.replace(/&gt;/gi, ">")
+		.replace(/&amp;/gi, "&")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
+}
+
+/** 提取某个武将的完整技能与衍生技详情（供长按看将详情弹窗使用） */
+export function getGeneralSkillDetails(charId) {
+	const info = getCharInfo(charId);
+	const rawChar = lib?.character?.[charId];
+	let armor = 0;
+	if (rawChar && !Array.isArray(rawChar) && typeof rawChar.hujia === "number") {
+		armor = rawChar.hujia;
+	} else if (Array.isArray(rawChar) && typeof rawChar[2] === "string" && rawChar[2].includes("/")) {
+		const parts = rawChar[2].split("/");
+		if (parts.length >= 3) armor = parseInt(parts[2], 10) || 0;
+	}
+	const titleRaw = lib?.characterTitle?.[charId] || "";
+	const title = stripHtmlToText(titleRaw);
+
+	const resolveSkillTags = def => {
+		const tags = [];
+		if (!def) return tags;
+		if (def.dutySkill) tags.push({ label: "使命技", color: "#f472b6" });
+		if (def.juexingji) tags.push({ label: "觉醒技", color: "#c084fc" });
+		if (def.limited) tags.push({ label: "限定技", color: "#fb923c" });
+		if (def.zhuanhuanji) tags.push({ label: "转换技", color: "#38bdf8" });
+		if (def.zhuSkill) tags.push({ label: "主公技", color: "#facc15" });
+		if (def.locked || def.forced) tags.push({ label: "锁定技", color: "#f87171" });
+		else if (def.enable) tags.push({ label: "主动技", color: "#4ade80" });
+		return tags;
+	};
+
+	const buildEntry = (skillId, isDerivation = false) => {
+		const def = lib?.skill?.[skillId] || {};
+		const name = stripHtmlToText(lib?.translate?.[skillId] || skillId) || skillId;
+		let rawDesc = lib?.translate?.[`${skillId}_info`] || "";
+		if (!rawDesc && typeof lib?.dynamicTranslate?.[skillId] === "function") {
+			try {
+				rawDesc = lib.dynamicTranslate[skillId](null) || "";
+			} catch {
+				rawDesc = "";
+			}
+		}
+		const desc = rawDesc && rawDesc !== `${skillId}_info` ? stripHtmlToText(rawDesc) : "（暂无文字说明）";
+		return {
+			id: skillId,
+			name,
+			desc,
+			isDerivation,
+			tags: resolveSkillTags(def),
+		};
+	};
+
+	const seen = new Set();
+	const mainSkills = [];
+	const derivationIds = [];
+	for (const sk of info.skills || []) {
+		if (!sk || seen.has(sk)) continue;
+		seen.add(sk);
+		mainSkills.push(buildEntry(sk, false));
+		const deriv = lib?.skill?.[sk]?.derivation;
+		if (Array.isArray(deriv)) {
+			for (const d of deriv) if (d && !seen.has(d)) derivationIds.push(d);
+		} else if (typeof deriv === "string" && deriv && !seen.has(deriv)) {
+			derivationIds.push(deriv);
+		}
+	}
+	const derivations = [];
+	for (const dsk of derivationIds) {
+		if (!dsk || seen.has(dsk)) continue;
+		seen.add(dsk);
+		derivations.push(buildEntry(dsk, true));
+	}
+
+	return {
+		...info,
+		armor,
+		title,
+		mainSkills,
+		derivations,
+	};
+}
+
+/** 弹出武将完整技能详情弹窗（支持主技能 + 衍生技 + 体力/护甲/势力/称号展示） */
+export function openGeneralDetailModal(charId) {
+	const detail = getGeneralSkillDetails(charId);
+	const grpColor = GROUP_COLOR[detail.group] || "#a3a3a3";
+	const hpText = detail.armor > 0 ? `${detail.hp}/${detail.maxHp} 血 · ${detail.armor} 甲` : `${detail.hp}/${detail.maxHp} 血`;
+
+	const renderSkillBox = sk =>
+		el("div", { class: `fh-gen-skill-box${sk.isDerivation ? " is-derivation" : ""}` }, [
+			el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px", alignItems: "center", marginBottom: "4px" } }, [
+				el("strong", { text: `【${sk.name}】`, style: { fontSize: "13.5px", color: sk.isDerivation ? "#93c5fd" : "#fde68a" } }),
+				sk.isDerivation ? el("span", { class: "fh-tag xs", text: "衍生技", style: { color: "#93c5fd", borderColor: "rgba(147,197,253,0.45)" } }) : null,
+				...sk.tags.map(t => el("span", { class: "fh-tag xs", text: t.label, style: { color: t.color, borderColor: t.color } })),
+			]),
+			el("div", { class: "fh-gen-skill-desc", text: sk.desc }),
+		]);
+
+	const head = el("div", { class: "fh-side-card fh-row", style: { gap: "12px", alignItems: "center" } }, [
+		renderAvatar(charId, detail.name, true),
+		el("div", { style: { flex: "1", minWidth: "0" } }, [
+			el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px", alignItems: "center" } }, [
+				el("span", { class: "fh-tag", text: GROUP_LABEL[detail.group] || detail.group, style: { color: grpColor, borderColor: grpColor } }),
+				el("strong", { text: detail.name, style: { fontSize: "17px", color: "#fde68a" } }),
+				detail.title ? el("span", { class: "fh-muted", style: { fontSize: "12px" }, text: `「${detail.title}」` }) : null,
+			]),
+			el("div", { class: "fh-muted", style: { marginTop: "4px", fontSize: "12px" }, text: `体力 ${hpText} · ${detail.sex === "female" ? "女" : "男"}` }),
+		]),
+	]);
+
+	const body = [
+		head,
+		el("div", { class: "fh-side-title", style: { marginTop: "10px" }, text: `武将技能（${detail.mainSkills.length}）` }),
+		...(detail.mainSkills.length ? detail.mainSkills.map(renderSkillBox) : [el("div", { class: "fh-muted", text: "该武将无技能说明" })]),
+		...(detail.derivations.length ? [el("div", { class: "fh-side-title", style: { marginTop: "10px" }, text: `衍生技能（${detail.derivations.length}）` }), ...detail.derivations.map(renderSkillBox)] : []),
+	];
+
+	let m;
+	m = openModal({
+		title: `武将详情 · ${detail.name}`,
+		narrow: true,
+		body,
+		footer: el("button", { class: "fh-btn primary sm", text: "知道了", onClick: () => m.close() }),
+	});
+	return m;
+}
+
+const ENEMY_CAT_COLOR = {
+	realm_team: "#fbbf24",
+	realm_boss: "#f59e0b",
+	variant: "#c084fc",
+	challenge: "#38bdf8",
+	pressure: "#fb923c",
+	scene: "#f87171",
+	innate: "#cbd5e1",
+};
+
+/** 弹出敌方将领完整详情弹窗（清晰分区展示境域/环境技能、魔改/挑战技能、威压数值、武将固有技及当前境域规则） */
+export function openEnemyDetailModal(enemy, battleEnv = null) {
+	if (!enemy) return null;
+	const detail = getGeneralSkillDetails(enemy.charId);
+	const grpColor = GROUP_COLOR[detail.group] || "#a3a3a3";
+	const displayName = enemy.name || detail.name;
+	const envSkills = Array.isArray(enemy.envSkillDetails) ? enemy.envSkillDetails : [];
+
+	// 结合 getGeneralSkillDetails 补全固有技能的类型标签与衍生技
+	const mainById = new Map((detail.mainSkills || []).map(sk => [sk.id, sk]));
+	const innateList = Array.isArray(enemy.innateSkillDetails)
+		? enemy.innateSkillDetails.map(sk => {
+				const rich = mainById.get(sk.id);
+				return {
+					id: sk.id,
+					name: rich?.name || sk.name,
+					desc: rich?.desc || stripHtmlToText(sk.desc) || "（暂无文字说明）",
+					tags: rich?.tags || [],
+					isDerivation: false,
+				};
+			})
+		: detail.mainSkills || [];
+	const keptInnateIds = new Set(innateList.map(sk => sk.id));
+	// 仅保留仍由保留固有技能衍生出的衍生技，避免已被本境移除的原技能还附带无效衍生技
+	const activeDerivations = [];
+	const seenDeriv = new Set([...keptInnateIds, ...envSkills.map(s => s.id)]);
+	for (const skId of keptInnateIds) {
+		const deriv = lib?.skill?.[skId]?.derivation;
+		const list = Array.isArray(deriv) ? deriv : typeof deriv === "string" && deriv ? [deriv] : [];
+		for (const dId of list) {
+			if (!dId || seenDeriv.has(dId)) continue;
+			seenDeriv.add(dId);
+			const hit = (detail.derivations || []).find(d => d.id === dId);
+			if (hit) activeDerivations.push(hit);
+		}
+	}
+
+	const renderEnvSkillBox = sk => {
+		const tone = ENEMY_CAT_COLOR[sk.category] || "#fbbf24";
+		const def = lib?.skill?.[sk.id] || {};
+		return el("div", { class: "fh-gen-skill-box is-env", style: { borderColor: `${tone}66` } }, [
+			el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px", alignItems: "center", marginBottom: "4px" } }, [
+				el("span", { class: "fh-tag xs", text: sk.tagLabel || "环境技能", style: { color: tone, borderColor: `${tone}88`, background: "rgba(251,191,36,0.1)" } }),
+				el("strong", { text: `【${sk.name}】`, style: { fontSize: "13.5px", color: tone } }),
+				sk.isTeamEnv ? el("span", { class: "fh-tag xs", text: "全队共享", style: { color: "#fde68a", borderColor: "rgba(253,230,138,0.45)" } }) : null,
+				def.limited ? el("span", { class: "fh-tag xs", text: "限定技", style: { color: "#fb923c", borderColor: "#fb923c" } }) : null,
+				def.locked || def.forced ? el("span", { class: "fh-tag xs", text: "锁定技", style: { color: "#f87171", borderColor: "#f87171" } }) : null,
+			]),
+			el("div", { class: "fh-gen-skill-desc", text: stripHtmlToText(sk.desc) || "（暂无文字说明）" }),
+		]);
+	};
+
+	const renderInnateSkillBox = sk =>
+		el("div", { class: `fh-gen-skill-box${sk.isDerivation ? " is-derivation" : ""}` }, [
+			el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px", alignItems: "center", marginBottom: "4px" } }, [
+				el("strong", { text: `【${sk.name}】`, style: { fontSize: "13.5px", color: sk.isDerivation ? "#93c5fd" : "#e2e8f0" } }),
+				sk.isDerivation ? el("span", { class: "fh-tag xs", text: "衍生技", style: { color: "#93c5fd", borderColor: "rgba(147,197,253,0.45)" } }) : null,
+				...(sk.tags || []).map(t => el("span", { class: "fh-tag xs", text: t.label, style: { color: t.color, borderColor: t.color } })),
+			]),
+			el("div", { class: "fh-gen-skill-desc", text: sk.desc }),
+		]);
+
+	const statBadges = [
+		el("span", { class: "fh-tag xs", text: `${enemy.hp} 血`, style: { color: "#f87171" } }),
+		enemy.startArmor > 0 ? el("span", { class: "fh-tag xs", text: `+${enemy.startArmor} 甲`, style: { color: "#93c5fd", borderColor: "rgba(96,165,250,0.45)" } }) : null,
+		el("span", { class: "fh-tag xs", text: `起手 ${enemy.startHand ?? 4} 牌`, style: { color: (enemy.startHand ?? 4) > 4 ? "#fde68a" : "#cbd5e1" } }),
+		enemy.turnDraw > 0 ? el("span", { class: "fh-tag xs", text: `摸牌 +${enemy.turnDraw}`, style: { color: "#6ee7b7", borderColor: "rgba(52,211,153,0.45)" } }) : null,
+		enemy.extraSlash > 0 ? el("span", { class: "fh-tag xs", text: `出杀 +${enemy.extraSlash}`, style: { color: "#fdba74", borderColor: "rgba(251,146,60,0.45)" } }) : null,
+		enemy.maxHandBonus > 0 ? el("span", { class: "fh-tag xs", text: `手牌上限 +${enemy.maxHandBonus}`, style: { color: "#a5b4fc", borderColor: "rgba(165,180,252,0.45)" } }) : null,
+	].filter(Boolean);
+
+	const head = el("div", { class: "fh-side-card fh-row", style: { gap: "12px", alignItems: "center", borderColor: enemy.isBoss ? "rgba(248,113,113,0.55)" : enemy.isVariant ? "rgba(192,132,252,0.5)" : undefined } }, [
+		renderAvatar(enemy.charId, displayName, true, { borderColor: enemy.isBoss ? "#f87171" : enemy.isVariant ? "#c084fc" : undefined }),
+		el("div", { style: { flex: "1", minWidth: "0" } }, [
+			el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px", alignItems: "center" } }, [
+				el("span", { class: "fh-tag xs", text: GROUP_LABEL[detail.group] || detail.group, style: { color: grpColor, borderColor: grpColor } }),
+				el("strong", { text: displayName, style: { fontSize: "16.5px", color: enemy.isBoss ? "#fca5a5" : "#fde68a" } }),
+				enemy.isBoss ? el("span", { class: "fh-tag xs", text: "首领/头目", style: { color: "#fca5a5", borderColor: "rgba(248,113,113,0.55)", background: "rgba(185,28,28,0.2)" } }) : null,
+				enemy.isVariant ? el("span", { class: "fh-tag xs", text: "境域魔改", style: { color: "#e9d5ff", borderColor: "rgba(192,132,252,0.55)", background: "rgba(126,34,206,0.2)" } }) : null,
+				enemy.seatNum ? el("span", { class: "fh-tag xs", text: `${enemy.seatNum}号位`, style: { color: "#cbd5e1" } }) : null,
+			]),
+			el("div", { class: "fh-row", style: { gap: "4px", flexWrap: "wrap", marginTop: "6px" } }, statBadges),
+			enemy.startEquips?.length ? el("div", { style: { marginTop: "4px", fontSize: "11.5px", color: "#fcd34d" }, text: `初始装备：${enemy.startEquips.map(n => `【${n}】`).join("")}` }) : null,
+			enemy.variantNote ? el("div", { style: { marginTop: "4px", fontSize: "11.5px", color: "#d8b4fe" }, text: `⚠ ${enemy.variantNote}` }) : null,
+		]),
+	]);
+
+	const body = [
+		head,
+		el("div", { class: "fh-side-title", style: { marginTop: "10px", color: "#fbbf24" }, text: `境域与环境技能（${envSkills.length}）` }),
+		...(envSkills.length ? envSkills.map(renderEnvSkillBox) : [el("div", { class: "fh-muted", text: "无额外环境技能。" })]),
+		enemy.removedInnateNames?.length
+			? el("div", {
+					class: "fh-side-card",
+					style: { marginTop: "8px", padding: "6px 10px", fontSize: "11.5px", color: "#d8b4fe", borderColor: "rgba(192,132,252,0.4)", background: "rgba(126,34,206,0.1)" },
+					text: `✂ 本境已移除/替换原武将技能：${enemy.removedInnateNames.map(n => `【${n}】`).join("")}`,
+				})
+			: null,
+		el("div", { class: "fh-side-title", style: { marginTop: "10px" }, text: `武将固有技能（${innateList.length}）` }),
+		...(innateList.length ? innateList.map(renderInnateSkillBox) : [el("div", { class: "fh-muted", text: enemy.removedInnateNames?.length ? "原武将固有技能已由本境魔改全部替换。" : "无其他固有技能。" })]),
+		...(activeDerivations.length ? [el("div", { class: "fh-side-title", style: { marginTop: "10px" }, text: `衍生技能（${activeDerivations.length}）` }), ...activeDerivations.map(renderInnateSkillBox)] : []),
+		battleEnv
+			? el("div", { class: "fh-side-card fh-env-rule-box", style: { marginTop: "10px" } }, [
+					el("div", { class: "fh-row-between", style: { gap: "6px", flexWrap: "wrap", marginBottom: "4px" } }, [
+						el("strong", { text: `当前境域环境 · ${battleEnv.realmName}${battleEnv.plaque ? `（${battleEnv.plaque}）` : ""}`, style: { color: "#fde68a", fontSize: "12.5px" } }),
+						el("span", { class: "fh-tag xs", text: `第 ${battleEnv.floor} 层 · ${battleEnv.tierLabel}`, style: { color: battleEnv.isHighTier ? "#fca5a5" : "#93c5fd", borderColor: battleEnv.isHighTier ? "rgba(248,113,113,0.5)" : "rgba(147,197,253,0.45)" } }),
+					]),
+					battleEnv.envDesc ? el("div", { style: { fontSize: "12px", color: "#e5d7be", lineHeight: "1.5" }, text: battleEnv.envDesc }) : null,
+					battleEnv.teamSkillsNote ? el("div", { class: "fh-muted", style: { marginTop: "3px", fontSize: "11.5px" }, text: battleEnv.teamSkillsNote }) : null,
+					el("div", { class: "fh-muted", style: { marginTop: "4px", fontSize: "11.5px", color: "#fdba74" }, text: `通用场景技【兵尽】：牌局超过 ${battleEnv.bingjinRound || 10} 轮后，每名角色回合结束失去 1 点体力；公共牌堆洗牌超过 ${battleEnv.maxPublicShuffles || 10} 次判负。` }),
+				])
+			: null,
+	].filter(Boolean);
+
+	let m;
+	m = openModal({
+		title: `敌将情报 · ${displayName}`,
+		subtitle: battleEnv ? `${battleEnv.realmName} · 第 ${battleEnv.floor} 层` : "",
+		narrow: true,
+		body,
+		footer: el("button", { class: "fh-btn primary sm", text: "知道了", onClick: () => m.close() }),
+	});
+	return m;
+}
+
+/**
+ * 为卡片绑定通用长按与桌面右键回调（兼容触屏与鼠标、滑动取消防误触发、触发后自动吞掉松手 click 防误选）
+ */
+export function bindLongPress(node, onLongPress, { delay = 420, moveThreshold = 10, allowContextMenu = true } = {}) {
+	if (!node || typeof onLongPress !== "function") return node;
+	let timer = null;
+	let startX = 0;
+	let startY = 0;
+	let triggered = false;
+	let suppressUntil = 0;
+
+	const clearTimer = () => {
+		if (timer !== null) {
+			clearTimeout(timer);
+			timer = null;
+		}
+		node.classList?.remove?.("fh-longpress-holding");
+	};
+
+	const shouldIgnoreTarget = target => {
+		if (!target || typeof target.closest !== "function") return false;
+		return Boolean(target.closest("button, a, input, select, textarea"));
+	};
+
+	const startPress = (x, y, target) => {
+		if (shouldIgnoreTarget(target)) return;
+		clearTimer();
+		triggered = false;
+		startX = x;
+		startY = y;
+		node.classList?.add?.("fh-longpress-holding");
+		timer = setTimeout(() => {
+			timer = null;
+			triggered = true;
+			suppressUntil = Date.now() + 650;
+			node.classList?.remove?.("fh-longpress-holding");
+			onLongPress();
+		}, delay);
+	};
+
+	const checkMove = (x, y) => {
+		if (timer === null) return;
+		if (Math.hypot(x - startX, y - startY) > moveThreshold) {
+			clearTimer();
+		}
+	};
+
+	if (typeof window !== "undefined" && "PointerEvent" in window) {
+		node.addEventListener("pointerdown", e => {
+			if (e.pointerType === "mouse" && e.button !== 0) return;
+			startPress(e.clientX, e.clientY, e.target);
+		});
+		node.addEventListener("pointermove", e => checkMove(e.clientX, e.clientY));
+		node.addEventListener("pointerup", clearTimer);
+		node.addEventListener("pointercancel", clearTimer);
+		node.addEventListener("pointerleave", clearTimer);
+	} else {
+		node.addEventListener(
+			"touchstart",
+			e => {
+				const t = e.touches?.[0];
+				if (t) startPress(t.clientX, t.clientY, e.target);
+			},
+			{ passive: true }
+		);
+		node.addEventListener(
+			"touchmove",
+			e => {
+				const t = e.touches?.[0];
+				if (t) checkMove(t.clientX, t.clientY);
+			},
+			{ passive: true }
+		);
+		node.addEventListener("touchend", clearTimer);
+		node.addEventListener("touchcancel", clearTimer);
+		node.addEventListener("mousedown", e => {
+			if (e.button !== 0) return;
+			startPress(e.clientX, e.clientY, e.target);
+		});
+		node.addEventListener("mousemove", e => checkMove(e.clientX, e.clientY));
+		node.addEventListener("mouseup", clearTimer);
+		node.addEventListener("mouseleave", clearTimer);
+	}
+
+	// 长按触发后在捕获阶段吞掉紧随其后的 click，防止松手瞬间误选或误领
+	node.addEventListener(
+		"click",
+		e => {
+			if (triggered || Date.now() < suppressUntil) {
+				triggered = false;
+				suppressUntil = 0;
+				e.preventDefault();
+				e.stopPropagation();
+			}
+		},
+		true
+	);
+
+	if (allowContextMenu) {
+		node.addEventListener("contextmenu", e => {
+			if (shouldIgnoreTarget(e.target)) return;
+			e.preventDefault();
+			clearTimer();
+			// 若刚刚已因触屏长按弹出详情，则不再重复弹出
+			if (triggered || Date.now() < suppressUntil) {
+				triggered = false;
+				return;
+			}
+			onLongPress();
+		});
+	}
+
+	return node;
+}
+
+/** 通用暗金国风二次确认弹窗（用于奖励领取、跳过未领奖励等防误触确认） */
+export function openConfirmModal({ title = "确认领取", subtitle = "", message = "", preview = null, confirmText = "确认领取", cancelText = "返回重选", danger = false, onConfirm = null, onCancel = null } = {}) {
+	let m;
+	let settled = false;
+	const doCancel = () => {
+		if (settled) return;
+		settled = true;
+		m?.close();
+		onCancel?.();
+	};
+	const doConfirm = () => {
+		if (settled) return;
+		settled = true;
+		m?.close();
+		onConfirm?.();
+	};
+	const body = [];
+	if (preview) {
+		body.push(el("div", { class: "fh-confirm-preview" }, Array.isArray(preview) ? preview : [preview]));
+	}
+	if (message) {
+		body.push(el("div", { class: "fh-confirm-msg", text: message }));
+	}
+	m = openModal({
+		title,
+		subtitle,
+		narrow: true,
+		closable: true,
+		extraClass: "fh-confirm-modal",
+		onClose: () => {
+			if (!settled) {
+				settled = true;
+				onCancel?.();
+			}
+		},
+		body,
+		footer: [
+			el("button", { class: "fh-btn ghost", text: cancelText, onClick: doCancel }),
+			el("button", { class: `fh-btn ${danger ? "danger" : "primary"}`, text: confirmText, onClick: doConfirm }),
+		],
+	});
+	return m;
+}
+
+/** 渲染武将信息徽章（默认内置长按/右键/详情角标查看完整技能说明） */
+export function renderGeneralChip(charId, { selected = false, extra = null, onClick = null, inspectable = true } = {}) {
 	const info = getCharInfo(charId);
 	const grpColor = GROUP_COLOR[info.group] || "#a3a3a3";
 	const skillNames = info.skills
 		.map(s => lib?.translate?.[s] || s)
 		.slice(0, 4)
 		.join(" / ");
-	return el(
+	const detailBtn = inspectable
+		? el("button", {
+				class: "fh-gen-info-btn",
+				title: "查看武将完整技能说明（也可长按或右键卡片）",
+				text: "技",
+				onClick: e => {
+					e.stopPropagation();
+					openGeneralDetailModal(charId);
+				},
+			})
+		: null;
+	const card = el(
 		"div",
 		{
-			class: `fh-pick-card${selected ? " selected" : ""}`,
+			class: `fh-pick-card${selected ? " selected" : ""}${inspectable ? " fh-general-chip" : ""}`,
+			title: inspectable ? "点击选中 · 长按或右键查看完整技能说明" : undefined,
 			onClick,
 		},
-		[el("div", { class: "fh-row" }, [renderAvatar(charId, info.name), el("div", { style: { minWidth: "0", flex: "1" } }, [el("div", { class: "fh-row", style: { gap: "5px" } }, [el("span", { class: "fh-tag", text: GROUP_LABEL[info.group] || info.group, style: { color: grpColor } }), el("strong", { text: info.name, style: { fontSize: "14px" } })]), el("div", { class: "fh-muted", text: `体力 ${info.hp}/${info.maxHp} · ${info.sex === "female" ? "女" : "男"}` }), el("div", { style: { fontSize: "11px", color: "#e5cf9f", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, text: skillNames || "无技能" })])]), extra]
+		[
+			el("div", { class: "fh-row" }, [
+				renderAvatar(charId, info.name),
+				el("div", { style: { minWidth: "0", flex: "1" } }, [
+					el("div", { class: "fh-row-between", style: { gap: "4px", alignItems: "center" } }, [
+						el("div", { class: "fh-row", style: { gap: "5px", minWidth: "0", flex: "1" } }, [
+							el("span", { class: "fh-tag", text: GROUP_LABEL[info.group] || info.group, style: { color: grpColor, flexShrink: "0" } }),
+							el("strong", { text: info.name, style: { fontSize: "14px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }),
+						]),
+						detailBtn,
+					]),
+					el("div", { class: "fh-muted", text: `体力 ${info.hp}/${info.maxHp} · ${info.sex === "female" ? "女" : "男"}` }),
+					el("div", { style: { fontSize: "11px", color: "#e5cf9f", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, text: skillNames || "无技能" }),
+				]),
+			]),
+			extra,
+		]
 	);
+	if (inspectable) {
+		bindLongPress(card, () => openGeneralDetailModal(charId));
+	}
+	return card;
 }
 
 /** 通用自定义点将搜索弹窗（支持按武将名/技能名/ID 搜索、势力筛选、可选含已禁/仅点将武将、增量分页加载） */
@@ -466,7 +947,7 @@ export function openGeneralPickerModal({ title = null, subtitle = "", owned = []
 
 	modalRef = openModal({
 		title: title || iconText("token", "点将台 · 自定义点将", { size: 17, color: "#fbbf24" }),
-		subtitle: subtitle || "支持按武将名、技能名或 ID 检索；点击下方确认按钮生效。",
+		subtitle: subtitle || "支持按武将名、技能名或 ID 检索；长按/右键武将卡或点「技」查看完整技能，点击下方确认按钮生效。",
 		body: wrap,
 		footer: [el("button", { class: "fh-btn ghost", text: "取消", onClick: () => modalRef.close() }), confirmBtn],
 	});

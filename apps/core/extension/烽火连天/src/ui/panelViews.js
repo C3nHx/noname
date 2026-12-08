@@ -60,7 +60,7 @@ export function openBagModal(run, { onRefresh, onTriggerBattle, onProcessPrompts
 
 		if (activeTab === "active") {
 			if (!run.activeItem || !ITEM_MAP[run.activeItem]) {
-				wrap.appendChild(el("div", { class: "fh-muted", text: "尚未装备主动宝物（可在宝物台/宝物商人/首领奖励中获取，仅可同时装备 1 件，替换不影响套装计数）。" }));
+				wrap.appendChild(el("div", { class: "fh-muted", text: "尚未装备主动宝物。" }));
 			} else {
 				const it = ITEM_MAP[run.activeItem];
 				const badge = it.id === "jiuweihu" && run.jiuweihuActiveId ? `当前幻化：${ITEM_MAP[run.jiuweihuActiveId]?.name}` : "已装备";
@@ -133,7 +133,6 @@ export function openBagModal(run, { onRefresh, onTriggerBattle, onProcessPrompts
 	render();
 	modalRef = openModal({
 		title: "行囊背包",
-		subtitle: "主动限 1 件（替换保留套装进度） · 被动同种限 1 件 · 消耗品不限数量",
 		body: wrap,
 		onClose: () => {
 			if (!skipCloseCb) onClose?.();
@@ -169,7 +168,7 @@ export function openSetsModal(run) {
 	);
 	openModal({
 		title: `套装收集进度（共 ${SETS.length} 套）`,
-		subtitle: hasDabing ? "已持有【大饼】：所有套装技能所需部件数 -1！失去或替换部件不减少计数。" : "规则：只要本局获得过该部件即永久计入套装进度，替换主动或木牛流马重铸不会掉套装。",
+		subtitle: hasDabing ? "【大饼】生效：套装所需部件数 -1" : "",
 		body,
 	});
 }
@@ -196,7 +195,6 @@ export function openDeckModal(run) {
 						})
 					),
 				]),
-				el("span", { class: "fh-muted", text: "四花色齐全可稳定触发【孔明灯】" }),
 			])
 		);
 		const grid = el("div", { class: "fh-card-grid tight" });
@@ -205,7 +203,7 @@ export function openDeckModal(run) {
 		wrap.appendChild(grid);
 	}
 	render();
-	openModal({ title: `私人牌堆（共 ${run.deck.length} 张）`, subtitle: "牌局内你的摸牌均从私人牌堆随机抽取", body: wrap });
+	openModal({ title: `私人牌堆（共 ${run.deck.length} 张）`, body: wrap });
 }
 
 /** 打开阵容管理面板（切换出战主将 + 选择 AI 副将 + 查看将灵） */
@@ -251,7 +249,7 @@ export function openRosterModal(run, onRefresh, { onClose } = {}) {
 			])
 		);
 
-		wrap.appendChild(el("div", { class: "fh-side-title", text: `主将列表（${run.generals.length} 名，点击切换出战主将）` }));
+		wrap.appendChild(el("div", { class: "fh-side-title", text: `主将列表（${run.generals.length}）` }));
 		const gGrid = el("div", { class: "fh-card-grid", style: { marginBottom: "14px" } });
 		for (const gid of run.generals) {
 			const sel = run.selectedGeneral === gid;
@@ -272,7 +270,7 @@ export function openRosterModal(run, onRefresh, { onClose } = {}) {
 
 		wrap.appendChild(
 			el("div", { class: "fh-side-title" }, [
-				el("span", { text: `副将列表（${run.deputies.length} 名 · 独立友方单位，固定 AI 托管）` }),
+				el("span", { text: `副将列表（${run.deputies.length}）` }),
 				run.selectedDeputyUid
 					? el("button", {
 							class: "fh-btn sm ghost",
@@ -288,7 +286,7 @@ export function openRosterModal(run, onRefresh, { onClose } = {}) {
 			])
 		);
 		if (!run.deputies.length) {
-			wrap.appendChild(el("div", { class: "fh-muted", text: "暂无副将（可在宝物商人、事件、【虎符】【征召令】【雄骑手册】中获取）。提示：面对铁索连环敌人时可选择暂不上阵副将。" }));
+			wrap.appendChild(el("div", { class: "fh-muted", text: "暂无副将。" }));
 		} else {
 			const dGrid = el("div", { class: "fh-card-grid" });
 			for (const d of run.deputies) {
@@ -315,7 +313,7 @@ export function openRosterModal(run, onRefresh, { onClose } = {}) {
 		}
 	}
 	render();
-	openModal({ title: "阵容编成", subtitle: "战前可随时切换主将与是否携带 AI 副将", body: wrap, onClose });
+	openModal({ title: "阵容编成", body: wrap, onClose });
 }
 
 /** 打开全量图鉴与本地成就面板（157 道具 / 11 套装 / 24 境 / 全成就） */
@@ -442,5 +440,5 @@ export function openCodexModal() {
 	}
 
 	render();
-	openModal({ title: "烽火博物志 · 图鉴与成就", subtitle: "完整收录 BWIKI 157 件道具、11 大套装与 24 个主题境域", body: wrap });
+	openModal({ title: "烽火博物志 · 图鉴与成就", body: wrap });
 }
