@@ -123,10 +123,10 @@ export const EQUIP_AFFIX_POOL = [
 	{ id: "trick_dmg", label: "锦囊增伤", unit: "", values: { white: 1, green: 1, blue: 1, purple: 2, red: 2 }, format: v => `每回合首次伤害锦囊伤害 +${v}` },
 	{ id: "nature_dmg", label: "属性增伤", unit: "", values: { white: 1, green: 1, blue: 1, purple: 2, red: 2 }, format: v => `每回合首次属性伤害 +${v}` },
 	{ id: "big_dmg_reduce", label: "坚韧减伤", unit: "", values: { white: 1, green: 1, blue: 1, purple: 2, red: 2 }, format: v => `每轮首次受 >1 伤害时 -${v}` },
-	{ id: "turn_start_draw", label: "准备摸牌", unit: "%", values: { white: 8, green: 14, blue: 20, purple: 28, red: 35 }, format: v => `准备阶段 ${v}% 概率摸 1 牌` },
-	{ id: "turn_end_draw", label: "结束摸牌", unit: "%", values: { white: 8, green: 14, blue: 20, purple: 28, red: 35 }, format: v => `结束阶段 ${v}% 概率摸 1 牌` },
-	{ id: "heal_bonus", label: "回血增效", unit: "%", values: { white: 8, green: 15, blue: 22, purple: 30, red: 40 }, format: v => `每回合首次回复时 ${v}% 概率额外 +1` },
-	{ id: "spirit_prob", label: "灵技概率", unit: "%", values: { white: 1, green: 2, blue: 3, purple: 4, red: 5 }, format: v => `将灵技能触发概率 +${v}%` },
+	{ id: "turn_start_draw", label: "准备摸牌", unit: "%", values: { white: 2, green: 4, blue: 6, purple: 9, red: 12 }, format: v => `准备阶段 ${v}% 概率摸 1 牌` },
+	{ id: "turn_end_draw", label: "结束摸牌", unit: "%", values: { white: 2, green: 4, blue: 6, purple: 9, red: 12 }, format: v => `结束阶段 ${v}% 概率摸 1 牌` },
+	{ id: "heal_bonus", label: "回血增效", unit: "%", values: { white: 3, green: 5, blue: 8, purple: 11, red: 15 }, format: v => `每回合首次回复时 ${v}% 概率额外 +1` },
+	{ id: "spirit_prob", label: "灵技概率", unit: "%", values: { white: 0.5, green: 1, blue: 1.5, purple: 2, red: 3 }, format: v => `将灵技能触发概率 +${v}%` },
 	{ id: "start_silver", label: "开局碎银", unit: "", values: { white: 20, green: 40, blue: 65, purple: 95, red: 140 }, format: v => `开局额外携带 +${v} 碎银` },
 ];
 

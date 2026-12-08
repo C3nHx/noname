@@ -837,7 +837,7 @@ export function buildSpiritSnapshot(metaOrNull, spiritId) {
 				affixes: (eq.affixes || []).map(a => ({ ...a })),
 			});
 			for (const af of eq.affixes || []) {
-				affixTotals[af.id] = (affixTotals[af.id] || 0) + (Number(af.value) || 0);
+				affixTotals[af.id] = Math.round(((affixTotals[af.id] || 0) + (Number(af.value) || 0)) * 10) / 10;
 			}
 		}
 	}
