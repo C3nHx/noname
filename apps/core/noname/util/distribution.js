@@ -3,7 +3,7 @@ import { parseVersion } from "./version.js";
 export const distribution = Object.freeze({
 	upstreamVersion: "1.11.7",
 	forkId: "c3nhx",
-	revision: 13,
+	revision: 14,
 	owner: "C3nHx",
 	repository: "noname",
 });

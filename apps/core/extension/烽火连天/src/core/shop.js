@@ -1,5 +1,5 @@
 // 五大固定建筑业务逻辑：铁匠铺、卡牌商人、宝物商人、招募台（财力/降伏/名士游说）、宝物台
-import { calcPrice } from "../constants.js";
+import { calcPrice, NODE_TYPES } from "../constants.js";
 import { ALL_DEPUTIES, DEPUTY_MAP } from "../data/deputy.js";
 import { ITEM_MAP } from "../data/items.js";
 import { collectFloorDisplayedItemIds, getCardDisplayName, getCharInfo, getEligibleGeneralPool, isEquipCard, isRareCard, makeDeckCard, pickOne, pickWeightedItem, rollCardTuple, rollUniqueCardTuple, sampleUnique } from "./helpers.js";
@@ -8,7 +8,92 @@ import { recordStat } from "./achievements.js";
 import { addPickToken, consumePickToken } from "./spiritGrowth.js";
 import { loadMeta, saveRun } from "./storage.js";
 
-/** 初始化卡牌商人货架：上 3 高级 + 下 5 普通（严格还原官方公告，且货架内卡牌名去重） */
+/** 当前仍在前端交互中（逛店或挑战商人的战前备战中）的商人格集合，刷新页面后自动清空用于防 SL */
+const activeShopCells = new WeakSet();
+
+export function isShopNodeType(type) {
+	return type === NODE_TYPES.CARD_SHOP || type === NODE_TYPES.ITEM_SHOP;
+}
+
+export function isShopCellActive(cell) {
+	return Boolean(cell && activeShopCells.has(cell));
+}
+
+/** 正式开战进入牌局时释放前端商铺交互占位（战斗结束后由 finishBattle / cleanupDepartedShops 接管） */
+export function releaseActiveShopCell(cell) {
+	if (cell) activeShopCells.delete(cell);
+}
+
+/** 标记商人已被遭遇：立即置 cleared 落盘，防止通过刷新页面或走回头路重复购买 */
+export function markShopEncountered(run, cell) {
+	if (!cell || !isShopNodeType(cell.type)) return;
+	cell.data = cell.data || {};
+	cell.data.encountered = true;
+	cell.data.departed = false;
+	cell.cleared = true;
+	activeShopCells.add(cell);
+	saveRun(run);
+}
+
+/**
+ * 商人收摊离去（Roguelike 一次性规则）
+ * - keepStockForBattle = true：玩家选择挑战商人，保留货架供战斗【货架】与战后白嫖结算，但保持 cleared 不可回头购买
+ * - keepStockForBattle = false：玩家离开商铺或放弃挑战，商人彻底从地图消失为空地
+ */
+export function departShop(run, cell, { keepStockForBattle = false, silent = false } = {}) {
+	if (!cell) return false;
+	const wasCardShop = cell.type === NODE_TYPES.CARD_SHOP;
+	const wasItemShop = cell.type === NODE_TYPES.ITEM_SHOP;
+	if (!wasCardShop && !wasItemShop) {
+		activeShopCells.delete(cell);
+		return false;
+	}
+	const label = wasCardShop ? "卡牌商人" : "宝物商人";
+	cell.cleared = true;
+	if (keepStockForBattle) {
+		cell.data = cell.data || {};
+		cell.data.encountered = true;
+		cell.data.departed = true;
+		cell.data.robbing = true;
+		activeShopCells.add(cell);
+		saveRun(run);
+		return true;
+	}
+	const alreadyLogged = Boolean(cell.data?.departLogged);
+	activeShopCells.delete(cell);
+	cell.type = NODE_TYPES.EMPTY;
+	cell.data = null;
+	if (!silent && !alreadyLogged) {
+		addLog(run, `${label}已收摊离去`);
+	}
+	saveRun(run);
+	return true;
+}
+
+/** 清理已遭遇但未打劫的残留商人格（如逛店/备战中途刷新或挑战商人失败后，彻底从地图消失为空地） */
+export function cleanupDepartedShops(run) {
+	const grid = run?.map?.grid;
+	if (!Array.isArray(grid)) return 0;
+	let cleaned = 0;
+	for (const row of grid) {
+		if (!Array.isArray(row)) continue;
+		for (const cell of row) {
+			if (!cell || !isShopNodeType(cell.type)) continue;
+			if (!cell.cleared) continue;
+			if (activeShopCells.has(cell)) continue;
+			// 劫掠胜利的商人格保留已探记录；其余已遭遇/已离去的商人彻底消失为空地
+			if (cell.data?.robbed) continue;
+			cell.type = NODE_TYPES.EMPTY;
+			cell.data = null;
+			cell.cleared = true;
+			cleaned++;
+		}
+	}
+	if (cleaned > 0) saveRun(run);
+	return cleaned;
+}
+
+/** 初始化卡牌商人货架：上 3 高级 + 下 5 普通（严格还原官方公告，且货架内卡牌名去重；遭遇即标记为一次性） */
 export function ensureCardShopData(run, cell) {
 	if (!cell.data?.initialized) {
 		const usedNames = new Set();
@@ -20,17 +105,21 @@ export function ensureCardShopData(run, cell) {
 		};
 		const high = Array.from({ length: 3 }, () => makeSlot("rare", 75, "high"));
 		const low = Array.from({ length: 5 }, () => makeSlot("common", 38, "low"));
-		cell.data = { initialized: true, high, low, refilled: 0, robbed: false, seenCardNames: [...usedNames] };
+		cell.data = { initialized: true, high, low, refilled: 0, robbed: false, encountered: true, departed: false, seenCardNames: [...usedNames] };
 		// 被动【祝融令】：每次遭遇卡牌商人后，牌堆加入一张【南蛮入侵】
 		if (run.passives.includes("zhurong_ling")) {
 			addCardToDeck(run, ["spade", 13, "nanman"], { source: "【祝融令】" });
 		}
-		saveRun(run);
+		markShopEncountered(run, cell);
+	} else if (!cell.cleared && !cell.data?.departed) {
+		// 兼容旧存档中已初始化但尚未标记 cleared 的商人节点
+		markShopEncountered(run, cell);
 	}
 	return cell.data;
 }
 
 export function buyShopCard(run, cell, slot) {
+	if (!cell || cell.type !== NODE_TYPES.CARD_SHOP || cell.data?.departed) return { ok: false, msg: "卡牌商人已离去" };
 	if (slot.sold) return { ok: false, msg: "已售罄" };
 	const boughtCard = slot.card;
 	const boughtLabel = getCardDisplayName(boughtCard);
@@ -123,7 +212,7 @@ export function ensureItemShopData(run, cell) {
 
 		const high = [0, 1, 2].map(i => rollSlot("high", i));
 		const low = [0, 1, 2, 3, 4].map(i => rollSlot("low", i));
-		cell.data = { initialized: true, high, low, refilled: 0, robbed: false, seenItemIds: [...usedIds], seenDeputyIds };
+		cell.data = { initialized: true, high, low, refilled: 0, robbed: false, encountered: true, departed: false, seenItemIds: [...usedIds], seenDeputyIds };
 
 		// 被动【木牛流马】：每次遭遇宝物商人后，可将身上一件被动道具变成随机另一件
 		if (run.passives.includes("muniuliuma_item") && run.passives.length >= 2) {
@@ -133,12 +222,16 @@ export function ensureItemShopData(run, cell) {
 				desc: "你可以选择将 1 件已持有被动宝物重铸为另一件随机被动宝物（原宝物仍计入套装收集）。",
 			});
 		}
-		saveRun(run);
+		markShopEncountered(run, cell);
+	} else if (!cell.cleared && !cell.data?.departed) {
+		// 兼容旧存档中已初始化但尚未标记 cleared 的商人节点
+		markShopEncountered(run, cell);
 	}
 	return cell.data;
 }
 
 export function buyShopItem(run, cell, slot) {
+	if (!cell || cell.type !== NODE_TYPES.ITEM_SHOP || cell.data?.departed) return { ok: false, msg: "宝物商人已离去" };
 	if (slot.sold) return { ok: false, msg: "已售罄" };
 	const price = calcPrice(slot.basePrice, run, { isShopItem: true });
 	if (run.silver < price) return { ok: false, msg: "碎银不足" };
@@ -364,6 +457,7 @@ export function recruitByPickToken(run, cell, charId) {
 
 /** 在宝物商人处限购 1 枚【点将令】 */
 export function buyShopPickToken(run, cell) {
+	if (!cell || cell.type !== NODE_TYPES.ITEM_SHOP || cell.data?.departed) return { ok: false, msg: "宝物商人已离去" };
 	const data = ensureItemShopData(run, cell);
 	if (data.pickTokenSold) return { ok: false, msg: "本层宝物商人的【点将令】已售罄" };
 	const cost = calcPrice(140, run, { isShopItem: true });

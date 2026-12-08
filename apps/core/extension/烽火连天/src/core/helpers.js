@@ -410,7 +410,7 @@ export function collectFloorDisplayedItemIds(run, skipCell = null) {
 		if (!Array.isArray(row)) continue;
 		for (const cell of row) {
 			if (!cell || cell === skipCell || !cell.data?.initialized) continue;
-			if (cell.type === "item_shop" && !cell.data.robbed) {
+			if (cell.type === "item_shop" && !cell.cleared && !cell.data.robbed && !cell.data.departed) {
 				for (const s of [...(cell.data.high || []), ...(cell.data.low || [])]) {
 					if (s && !s.sold && s.kind !== "deputy" && s.itemId) ids.add(s.itemId);
 				}

@@ -455,8 +455,10 @@ export const itemSkills = {
 				old.clone?.classList?.remove("thrownhighlight");
 				await game.cardsDiscard(old);
 			}
+			// 将替代判定牌移入处理区 ui.ordering，确保判定结算完成后 orderingDiscard 能正常送入弃牌堆并回归私人弃牌堆
+			await game.cardsGotoOrdering(card);
 			trigger.player.judging[0] = card;
-			trigger.orderingCards.add(card);
+			if (Array.isArray(trigger.orderingCards)) trigger.orderingCards.add(card);
 			game.log(player, "发动【危月燕】，用私人牌堆的", card, "代替了判定牌");
 			await game.delay(1);
 		},
@@ -906,13 +908,22 @@ export const itemSkills = {
 	fh_pas_huchi: {
 		charlotte: true,
 		limited: true,
-		trigger: { global: "drawAfter" },
-		filter: (e, p) => e.player !== p && e.player?.isAlive() && e.bottom,
+		trigger: { global: ["drawAfter", "gainAfter"] },
+		filter(e, p, name) {
+			if (!e.player || e.player === p || !e.player.isAlive()) return false;
+			if (name === "drawAfter") return Boolean(e.bottom);
+			// 兼容部分武将通过 get.bottomCards() 直接 gain 牌堆底卡牌（非 draw("bottom") 事件）
+			if (e.getParent?.("draw")?.bottom) return false;
+			return Boolean(e.cards?.some(c => c && c._fhDrawnFromBottomBy === e.player.playerid && c._fhDrawnFromBottomTurn === (game.phaseNumber || 0)));
+		},
 		async cost(event, trigger, player) {
 			event.result = await player.chooseBool({ prompt: `【虎痴（限定技）】对从牌堆底摸牌的 ${get.translation(trigger.player)} 造成 ${trigger.player.hp} 点伤害？` }).forResult();
 		},
 		async content(_e, trigger, player) {
 			markLimitedUsed(player, "fh_pas_huchi");
+			for (const c of trigger.cards || []) {
+				if (c) delete c._fhDrawnFromBottomBy;
+			}
 			if (trigger.player?.isAlive()) {
 				await trigger.player.damage({ num: Math.max(1, trigger.player.hp), source: player });
 			}

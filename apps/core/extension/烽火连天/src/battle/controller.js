@@ -10,7 +10,8 @@ import { addLog, buildBattleReward, changeSilver, loseLife } from "../core/runSt
 import { recordRunEnd, recordStat } from "../core/achievements.js";
 import { buildSpiritSnapshot, calcAdaptiveEnemyBonus, calcGrowthPowerScore, getSpiritSkillText, isAdaptiveGrowthScaleEnabled } from "../core/spiritGrowth.js";
 import { directReload, getExtConfig, loadMeta, saveRun } from "../core/storage.js";
-import { clearPrivatePile, initPrivatePile, pullFromPrivatePile, reclaimPrivateDiscards, returnCardToPrivatePile } from "./privatePile.js";
+import { buildEnemyPublicCardList, summarizeEnemyDeck } from "../data/enemyDeck.js";
+import { applyPrivatePileEnginePatches, clearPrivatePile, initPrivatePile, pullFromPrivatePile, reclaimPrivateDiscards, restorePrivatePileEnginePatches, returnCardToPrivatePile } from "./privatePile.js";
 import { resolveBattleSkillForItem } from "./itemSkills.js";
 import { MERCHANT_RELIC_SKILLS, equipSafeCard, pickSmithEquipSpec, resolveAvailableCardName } from "./npcSkills.js";
 import { applyFenghuoBattleComfortPatches, attachHorizontalWheelSupport, isAutoTriggerPassiveSkillsEnabled, isCompactPassiveSkillsEnabled, isDisableCountdownEnabled, purgeCountdownUi, refreshHandLayout, registerCompactPassiveCandidate, registerSkillSource, resetBattleSkillCompactRegistry, restoreFenghuoBattleComfortPatches, syncAutoTriggerPassiveSkills, syncCompactPassiveSkills } from "./comfort.js";
@@ -902,6 +903,7 @@ function clearControlBarSafely() {
 export function teardownBattleToOverlay() {
 	detachWashListener();
 	unmountBattleHud();
+	restorePrivatePileEnginePatches();
 	restoreFenghuoBattleComfortPatches();
 	try {
 		if (_status.auto && typeof ui?.click?.auto === "function") {
@@ -993,6 +995,7 @@ export async function unwindPreviousBattleLoop(timeoutMs = 600) {
 export function resetArenaForNextBattle() {
 	detachWashListener();
 	unmountBattleHud();
+	restorePrivatePileEnginePatches();
 	restoreFenghuoBattleComfortPatches();
 	clearPrivatePile();
 
@@ -1100,9 +1103,15 @@ export function resetArenaForNextBattle() {
 	game.phaseNumber = 0;
 	game.shuffleNumber = 0;
 	if (Array.isArray(lib.inpile)) lib.inpile.length = 0;
+	if (Array.isArray(lib.inpile_nature)) lib.inpile_nature.length = 0;
+	if (Array.isArray(_status.discarded)) _status.discarded.length = 0;
+	if (ui.todiscard && typeof ui.todiscard === "object") {
+		for (const key of Object.keys(ui.todiscard)) delete ui.todiscard[key];
+	}
 	if (Array.isArray(_status.fhBaseCardList) && lib.card) {
 		lib.card.list = _status.fhBaseCardList.map(entry => (Array.isArray(entry) ? entry.slice() : entry));
 	}
+	_status.fhEnemyDeckSummary = null;
 	_status.globalHistory = [{ cardMove: [], custom: [], useCard: [], changeHp: [], everything: [] }];
 	_status.roundStart = null;
 	_status.lastPhasedPlayer = null;
@@ -1216,10 +1225,28 @@ export async function launchBattle(run, battle, startEvent = null) {
 	const hasDeputy = !!deputyInst;
 	const totalSeats = 1 + (hasDeputy ? 1 : 0) + enemySpecs.length;
 
+	// 按配置构建本场战斗的敌方公共牌堆（默认启用烽火专属压制牌库，含梯度乐/兵与控制锦囊；战后自动还原全局快照）
+	const enemyDeckMode = getExtConfig("enemy_deck_mode", "fenghuo");
+	if (lib.card) {
+		if (enemyDeckMode !== "vanilla") {
+			const customList = buildEnemyPublicCardList(run, battle);
+			if (customList.length >= 60) {
+				lib.card.list = customList;
+			}
+		} else if (Array.isArray(_status.fhBaseCardList)) {
+			lib.card.list = _status.fhBaseCardList.map(entry => (Array.isArray(entry) ? entry.slice() : entry));
+		}
+		_status.fhEnemyDeckSummary = {
+			mode: enemyDeckMode === "vanilla" ? "vanilla" : "fenghuo",
+			...summarizeEnemyDeck(lib.card.list || []),
+		};
+	}
+
 	// 初始化牌局座位（确保恢复原版视口、原生战场与顶栏显示）
 	leaveFenghuoViewportMode();
-	// 启用内存态牌局舒适度补丁（禁倒计时、提升手牌最小露边、包装技能栏拥挤自适应，绝不写入持久化 config）
+	// 启用内存态牌局舒适度补丁与私人牌堆引擎级兼容补丁（绝不写入持久化 config）
 	applyFenghuoBattleComfortPatches();
+	applyPrivatePileEnginePatches();
 	if (ui.arena) ui.arena.style.display = "";
 	if (ui.system) ui.system.style.display = "";
 	game.prepareArena(totalSeats);
@@ -1428,6 +1455,7 @@ export async function launchBattle(run, battle, startEvent = null) {
 			if (lib.skill[sk]) ep.addSkill(sk);
 		}
 		ep.addSkill("fh_bingjin");
+		if (lib.skill?.fh_enemy_tactics) ep.addSkill("fh_enemy_tactics");
 		ep._fhExtraDraw = spec.extraDraw || 0;
 	}
 	// 全场技能挂载完成后再同步一次无选择自动发动（覆盖所有动态挂载的 fh_* 锁定技）

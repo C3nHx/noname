@@ -1,7 +1,7 @@
 // 将灵家园：57 将灵培养（升级/品质进化/SA·SS·SSA 升阶/转生）、五维属性加点（含 4500 预设）与家园锻造室（3 炉/200 暴击保底/分解/洗练锁词条刷双红）
 import { GRADE_ORDER, SPIRIT_ATTR_DEFS, SPIRIT_ATTR_PRESETS, SPIRIT_GRADE_META, SPIRIT_MAP, SPIRIT_QUALITY_MAP, SPIRIT_QUALITY_TIERS, SPIRIT_STAGE_META, SPIRITS } from "../data/spirits.js";
 import { AFFIX_TIER_META, EQUIP_QUALITY_META, EQUIP_SLOT_MAP, EQUIP_SLOTS, FORGE_CRIT_THRESHOLD, FORGE_FURNACES, formatEquipAffix, SPIRIT_EQUIP_MAP } from "../data/spiritEquips.js";
-import { adjustSpiritAttr, applySpiritAttrPreset, ascendSpiritStage, canSpiritWearEquip, dismantleSpiritEquip, dismantleUnusedByQuality, ensureGrowth, equipItemOnSpirit, evolveSpiritQuality, exchangePickToken, findEquipOwner, forgeSpiritEquip, getCurrentFurnace, getLevelUpCost, getQualityLevelCap, getQualityTierIndex, getSpentAttrPoints, getSpiritSkillProb, getSpiritSkillText, getSpiritStageBadge, getSpiritState, getTotalAttrPoints, isSandboxGrowth, maxOutAllSpiritsInSandbox, maxOutSpiritInSandbox, PICK_TOKEN_LINGYUN_COST, rebirthSpirit, reforgeEquipAffixes, resetSpiritAttrs, RESOURCE_META, unequipSlotOnSpirit, upgradeSpiritLevel } from "../core/spiritGrowth.js";
+import { adjustSpiritAttr, applySpiritAttrPreset, ascendSpiritStage, canSpiritWearEquip, dismantleSelectedEquips, dismantleSpiritEquip, dismantleUnusedByQuality, ensureGrowth, equipItemOnSpirit, evolveSpiritQuality, exchangePickToken, findEquipOwner, forgeSpiritEquip, getCurrentFurnace, getLevelUpCost, getQualityLevelCap, getQualityTierIndex, getSpentAttrPoints, getSpiritSkillProb, getSpiritSkillText, getSpiritStageBadge, getSpiritState, getTotalAttrPoints, isSandboxGrowth, maxOutAllSpiritsInSandbox, maxOutSpiritInSandbox, PICK_TOKEN_LINGYUN_COST, previewDismantleUnused, rebirthSpirit, reforgeEquipAffixes, resetSpiritAttrs, RESOURCE_META, unequipSlotOnSpirit, upgradeSpiritLevel } from "../core/spiritGrowth.js";
 import { loadMeta, saveMeta } from "../core/storage.js";
 import { resolveFirstArtUrl, SCENE_ART } from "./art.js";
 import { el, openModal, renderAvatar, renderEquipIcon, showToast } from "./components.js";
@@ -13,9 +13,9 @@ const RES_SVG_MAP = {
 	soulSeal: "soul",
 	rebirthPill: "pill",
 	advRebirthPill: "flame",
-	ironOre: "ore",
-	skySilk: "silk",
-	spiritJade: "jade",
+	ore: "ore",
+	cloth: "silk",
+	jade: "jade",
 	pickToken: "token",
 };
 
@@ -36,6 +36,8 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 	let gradeFilter = "ALL";
 	let searchText = "";
 	let bagSlotFilter = "all";
+	let batchDismantleMode = false;
+	const batchSelectedUids = new Set();
 	let selectedId = initialSpiritId && initialSpiritId !== "none" && SPIRIT_MAP[initialSpiritId] ? initialSpiritId : "caoying";
 	const lockMap = {}; // [equipUid]: lockIndex (-1 | 0 | 1)
 
@@ -45,7 +47,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 		onChanged?.(selectedId);
 	}
 
-	function renderEquipMini(eq, { onClick = null, actions = null } = {}) {
+	function renderEquipMini(eq, { onClick = null, actions = null, selected = false } = {}) {
 		const tpl = SPIRIT_EQUIP_MAP[eq.templateId];
 		if (!tpl) return null;
 		const qm = EQUIP_QUALITY_META[eq.quality] || EQUIP_QUALITY_META.common;
@@ -56,8 +58,8 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 		return el(
 			"div",
 			{
-				class: `fh-ws-equip-card eq-${eq.quality}${isDoubleRed ? " fh-double-red" : ""}`,
-				style: { borderColor: qm.border, background: qm.bg, cursor: onClick ? "pointer" : "default" },
+				class: `fh-ws-equip-card eq-${eq.quality}${isDoubleRed ? " fh-double-red" : ""}${selected ? " fh-batch-selected" : ""}`,
+				style: { borderColor: selected ? "#f87171" : qm.border, background: qm.bg, cursor: onClick ? "pointer" : "default" },
 				onClick,
 			},
 			[
@@ -95,16 +97,22 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 		const def = SPIRIT_MAP[spiritId];
 		const st = getSpiritState(meta, spiritId);
 		const sm = EQUIP_SLOT_MAP[slot];
-		const list = growth.equipBag.filter(e => e.slot === slot);
 		const sub = el("div");
 		let subRef;
-		if (!list.length) {
-			sub.appendChild(el("div", { class: "fh-muted", text: `仓库中还没有【${sm.label}】装备，请先前往「家园锻造室」打造！` }));
-		} else {
+		const renderSub = () => {
+			sub.innerHTML = "";
+			const list = growth.equipBag.filter(e => e.slot === slot);
+			if (!list.length) {
+				sub.appendChild(el("div", { class: "fh-muted", text: `仓库中还没有【${sm.label}】装备，请先前往「锻造与分解」打造！` }));
+				return;
+			}
 			const grid = el("div", { class: "fh-card-grid wide" });
 			for (const eq of list) {
 				const check = canSpiritWearEquip(meta, def, st, eq.quality);
 				const isCurrent = st.equipUids?.[slot] === eq.uid;
+				const ownerId = findEquipOwner(meta, eq.uid);
+				const qm = EQUIP_QUALITY_META[eq.quality] || EQUIP_QUALITY_META.common;
+				const tpl = SPIRIT_EQUIP_MAP[eq.templateId];
 				grid.appendChild(
 					renderEquipMini(eq, {
 						actions: [
@@ -123,16 +131,33 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 									}
 								},
 							}),
+							!ownerId
+								? el("button", {
+										class: "fh-btn sm danger",
+										text: `♻ 分解(+${qm.dismantleMat}${sm.materialLabel.slice(0, 1)}/+${qm.dismantleCrit}暴)`,
+										onClick: () => {
+											if (eq.quality === "legend" && !confirm(`确定分解传说装备【${tpl?.name || eq.templateId}】？`)) return;
+											const r = dismantleSpiritEquip(meta, eq.uid);
+											showToast(r.msg);
+											if (r.ok) {
+												notify();
+												render();
+												renderSub();
+											}
+										},
+									})
+								: null,
 							!check.ok ? el("span", { class: "fh-muted", style: { fontSize: "10.5px", color: "#fca5a5" }, text: check.reason }) : null,
 						],
 					})
 				);
 			}
 			sub.appendChild(grid);
-		}
+		};
+		renderSub();
 		subRef = openModal({
 			title: `为 ${def.name} 选择【${sm.label}】`,
-			subtitle: "单件装备不可多将灵共用；穿戴已装备物品时会自动从原将灵卸下。",
+			subtitle: "单件装备不可多将灵共用；穿戴已装备物品时会自动从原将灵卸下；闲置装备可直接原地分解。",
 			body: sub,
 			footer: st.equipUids?.[slot]
 				? el("button", {
@@ -533,8 +558,134 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 			),
 		]);
 
+		// 清理失效的批量勾选 UID
+		const liveUidSet = new Set(growth.equipBag.map(e => e.uid));
+		for (const uidVal of Array.from(batchSelectedUids)) {
+			if (!liveUidSet.has(uidVal) || findEquipOwner(meta, uidVal)) batchSelectedUids.delete(uidVal);
+		}
+
 		const filtered = bagSlotFilter === "all" ? growth.equipBag : growth.equipBag.filter(e => e.slot === bagSlotFilter);
-		const bagHeader = el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "8px", marginTop: "10px", marginBottom: "8px" } }, [
+		const prevCommon = previewDismantleUnused(meta, "common");
+		const prevRare = previewDismantleUnused(meta, "rare");
+		const prevEpic = previewDismantleUnused(meta, "epic");
+
+		// 统计当前批量选中装备的预计返还
+		let selCrit = 0;
+		const selMats = { ore: 0, cloth: 0, jade: 0 };
+		let selHasLegend = false;
+		for (const eq of growth.equipBag) {
+			if (!batchSelectedUids.has(eq.uid)) continue;
+			const qm = EQUIP_QUALITY_META[eq.quality] || EQUIP_QUALITY_META.common;
+			const sm = EQUIP_SLOT_MAP[eq.slot];
+			selCrit += qm.dismantleCrit;
+			if (sm) selMats[sm.materialKey] += qm.dismantleMat;
+			if (eq.quality === "legend") selHasLegend = true;
+		}
+		const selMatParts = [];
+		if (selMats.ore) selMatParts.push(`铁+${selMats.ore}`);
+		if (selMats.cloth) selMatParts.push(`布+${selMats.cloth}`);
+		if (selMats.jade) selMatParts.push(`玉+${selMats.jade}`);
+
+		const dismantleBar = el("div", { class: "fh-side-card fh-ws-dismantle-bar", style: { marginTop: "10px" } }, [
+			el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "8px" } }, [
+				el("div", {}, [
+					el("strong", { text: "♻ 装备分解工作台", style: { color: "#fca5a5", fontSize: "13.5px" } }),
+					el("span", { class: "fh-muted", style: { marginLeft: "8px", fontSize: "11.5px" }, text: "分解返还对应锻造材料并累积传说暴击值（普通+4 / 稀有+12 / 史诗+30 / 传说+65）" }),
+				]),
+				el("div", { class: "fh-row", style: { gap: "6px", flexWrap: "wrap" } }, [
+					el("button", {
+						class: `fh-btn xs ${batchDismantleMode ? "primary" : ""}`,
+						text: batchDismantleMode ? "✔ 退出多选分解" : "☑ 批量勾选分解",
+						onClick: () => {
+							batchDismantleMode = !batchDismantleMode;
+							if (!batchDismantleMode) batchSelectedUids.clear();
+							render();
+						},
+					}),
+					el("button", {
+						class: "fh-btn xs danger",
+						disabled: prevCommon.count === 0,
+						title: prevCommon.count ? `预计暴击值 +${prevCommon.totalCrit}` : "暂无未穿戴普通装备",
+						text: `一键分解普通 (${prevCommon.count})`,
+						onClick: () => {
+							const r = dismantleUnusedByQuality(meta, "common");
+							showToast(r.msg, 2600);
+							notify();
+							render();
+						},
+					}),
+					el("button", {
+						class: "fh-btn xs danger",
+						disabled: prevRare.count === 0,
+						title: prevRare.count ? `预计暴击值 +${prevRare.totalCrit}` : "暂无未穿戴稀有及以下装备",
+						text: `分解稀以下 (${prevRare.count})`,
+						onClick: () => {
+							const r = dismantleUnusedByQuality(meta, "rare");
+							showToast(r.msg, 2600);
+							notify();
+							render();
+						},
+					}),
+					el("button", {
+						class: "fh-btn xs ghost",
+						disabled: prevEpic.count === 0,
+						title: prevEpic.count ? `包含闲置史诗装备，预计暴击值 +${prevEpic.totalCrit}` : "暂无未穿戴史诗及以下装备",
+						text: `分解史诗以下 (${prevEpic.count})`,
+						onClick: () => {
+							if (!confirm(`确定一键分解全部 ${prevEpic.count} 件未穿戴的史诗及以下装备？（预计获得暴击值 +${prevEpic.totalCrit}）`)) return;
+							const r = dismantleUnusedByQuality(meta, "epic");
+							showToast(r.msg, 2600);
+							notify();
+							render();
+						},
+					}),
+				]),
+			]),
+			batchDismantleMode
+				? el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "8px", marginTop: "8px", paddingTop: "8px", borderTop: "1px dashed rgba(248,113,113,0.35)" } }, [
+						el("span", {
+							style: { fontSize: "12px", color: batchSelectedUids.size ? "#fecaca" : "#cbbfa8" },
+							text: batchSelectedUids.size ? `已勾选 ${batchSelectedUids.size} 件：预计返还 暴击值 +${selCrit}${selMatParts.length ? ` · ${selMatParts.join(" ")}` : ""}` : "点击下方任意未穿戴装备卡片即可勾选/取消勾选（已穿戴装备自动保护）",
+						}),
+						el("div", { class: "fh-row", style: { gap: "6px", flexWrap: "wrap" } }, [
+							el("button", {
+								class: "fh-btn xs ghost",
+								text: "全选当前闲置",
+								onClick: () => {
+									for (const eq of filtered) {
+										if (!findEquipOwner(meta, eq.uid)) batchSelectedUids.add(eq.uid);
+									}
+									render();
+								},
+							}),
+							el("button", {
+								class: "fh-btn xs ghost",
+								disabled: batchSelectedUids.size === 0,
+								text: "清空勾选",
+								onClick: () => {
+									batchSelectedUids.clear();
+									render();
+								},
+							}),
+							el("button", {
+								class: "fh-btn xs danger",
+								disabled: batchSelectedUids.size === 0,
+								text: `确认分解所选 (${batchSelectedUids.size})`,
+								onClick: () => {
+									if (selHasLegend && !confirm(`所选装备中包含传说品质装备，确定全部批量分解？`)) return;
+									const r = dismantleSelectedEquips(meta, Array.from(batchSelectedUids));
+									showToast(r.msg, 2800);
+									batchSelectedUids.clear();
+									notify();
+									render();
+								},
+							}),
+						]),
+					])
+				: null,
+		]);
+
+		const bagHeader = el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "8px", marginTop: "8px", marginBottom: "8px" } }, [
 			el("div", { class: "fh-tabs" }, [
 				...[["all", `全部(${growth.equipBag.length})`], ...EQUIP_SLOTS.map(s => [s.key, `${s.label}(${growth.equipBag.filter(e => e.slot === s.key).length})`])].map(([k, txt]) =>
 					el("button", {
@@ -547,26 +698,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 					})
 				),
 			]),
-			el("div", { class: "fh-row", style: { gap: "6px", flexWrap: "wrap" } }, [
-				el("button", {
-					class: "fh-btn sm ghost",
-					text: "分解闲置普通",
-					onClick: () => {
-						const r = dismantleUnusedByQuality(meta, "common");
-						showToast(r.msg);
-						render();
-					},
-				}),
-				el("button", {
-					class: "fh-btn sm ghost",
-					text: "分解闲置稀以下",
-					onClick: () => {
-						const r = dismantleUnusedByQuality(meta, "rare");
-						showToast(r.msg);
-						render();
-					},
-				}),
-			]),
+			el("span", { class: "fh-muted", style: { fontSize: "11.5px" }, text: `当前选中将灵：${SPIRIT_MAP[selectedId]?.shortName || ""}` }),
 		]);
 
 		const bagBody = !filtered.length
@@ -577,75 +709,107 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 					filtered.map(eq => {
 						const qm = EQUIP_QUALITY_META[eq.quality];
 						const sm = EQUIP_SLOT_MAP[eq.slot];
+						const tpl = SPIRIT_EQUIP_MAP[eq.templateId];
 						const ownerId = findEquipOwner(meta, eq.uid);
 						const curSp = SPIRIT_MAP[selectedId];
 						const curSt = getSpiritState(meta, selectedId);
 						const canWear = canSpiritWearEquip(meta, curSp, curSt, eq.quality);
 						const lockedIdx = lockMap[eq.uid] ?? -1;
 						const reforgeCost = sandbox ? 0 : Math.ceil(qm.reforgeCost * (lockedIdx >= 0 && eq.affixes.length > 1 ? 1.6 : 1));
+						const isBatchPicked = batchDismantleMode && !ownerId && batchSelectedUids.has(eq.uid);
+						const matShort = sm?.materialLabel?.slice(0, 1) || "材";
 						return renderEquipMini(eq, {
-							actions: [
-								el("button", {
-									class: "fh-btn xs primary",
-									disabled: !canWear.ok || ownerId === selectedId,
-									title: canWear.reason || "",
-									text: ownerId === selectedId ? `${curSp.shortName}已穿` : `给${curSp.shortName}穿`,
-									onClick: () => {
-										const r = equipItemOnSpirit(meta, selectedId, eq.uid);
-										showToast(r.msg);
-										notify();
-										render();
-									},
-								}),
-								qm.affixCount > 0
-									? el("button", {
-											class: "fh-btn xs",
-											text: `洗练(${sandbox ? "免" : `${reforgeCost}${sm.materialLabel.slice(0, 1)}`})`,
-											onClick: () => {
-												const r = reforgeEquipAffixes(meta, eq.uid, { lockIndex: lockedIdx });
-												showToast(r.msg);
-												notify();
-												render();
-											},
-										})
+							selected: isBatchPicked,
+							onClick:
+								batchDismantleMode && !ownerId
+									? () => {
+											if (batchSelectedUids.has(eq.uid)) batchSelectedUids.delete(eq.uid);
+											else batchSelectedUids.add(eq.uid);
+											render();
+										}
 									: null,
-								sandbox && qm.affixCount > 0
-									? el("button", {
-											class: "fh-btn xs",
-											text: "洗红",
+							actions: batchDismantleMode
+								? [
+										ownerId
+											? el("span", { class: "fh-muted", style: { fontSize: "11px" }, text: `已穿戴于 ${SPIRIT_MAP[ownerId]?.shortName || "将灵"}（卸下后可批量分解）` })
+											: el("button", {
+													class: `fh-btn xs ${isBatchPicked ? "danger" : "ghost"}`,
+													text: isBatchPicked ? "☑ 已选中分解" : `☐ 勾选分解 (+${qm.dismantleMat}${matShort}/+${qm.dismantleCrit}暴)`,
+													onClick: e => {
+														e.stopPropagation();
+														if (batchSelectedUids.has(eq.uid)) batchSelectedUids.delete(eq.uid);
+														else batchSelectedUids.add(eq.uid);
+														render();
+													},
+												}),
+									]
+								: [
+										el("button", {
+											class: "fh-btn xs primary",
+											disabled: !canWear.ok || ownerId === selectedId,
+											title: canWear.reason || "",
+											text: ownerId === selectedId ? `${curSp.shortName}已穿` : `给${curSp.shortName}穿`,
 											onClick: () => {
-												const r = reforgeEquipAffixes(meta, eq.uid, { lockIndex: lockedIdx, forceRed: true });
+												const r = equipItemOnSpirit(meta, selectedId, eq.uid);
 												showToast(r.msg);
 												notify();
-												render();
-											},
-										})
-									: null,
-								ownerId
-									? el("button", {
-											class: "fh-btn xs ghost",
-											text: "卸下",
-											onClick: () => {
-												unequipSlotOnSpirit(meta, ownerId, eq.slot);
-												notify();
-												render();
-											},
-										})
-									: el("button", {
-											class: "fh-btn xs danger",
-											text: `分解(+${qm.dismantleCrit}暴)`,
-											onClick: () => {
-												const r = dismantleSpiritEquip(meta, eq.uid);
-												showToast(r.msg);
 												render();
 											},
 										}),
-							],
+										qm.affixCount > 0
+											? el("button", {
+													class: "fh-btn xs",
+													text: `洗练(${sandbox ? "免" : `${reforgeCost}${matShort}`})`,
+													onClick: () => {
+														const r = reforgeEquipAffixes(meta, eq.uid, { lockIndex: lockedIdx });
+														showToast(r.msg);
+														notify();
+														render();
+													},
+												})
+											: null,
+										sandbox && qm.affixCount > 0
+											? el("button", {
+													class: "fh-btn xs",
+													text: "洗红",
+													onClick: () => {
+														const r = reforgeEquipAffixes(meta, eq.uid, { lockIndex: lockedIdx, forceRed: true });
+														showToast(r.msg);
+														notify();
+														render();
+													},
+												})
+											: null,
+										ownerId
+											? el("button", {
+													class: "fh-btn xs ghost",
+													text: "卸下",
+													onClick: () => {
+														unequipSlotOnSpirit(meta, ownerId, eq.slot);
+														notify();
+														render();
+													},
+												})
+											: null,
+										el("button", {
+											class: "fh-btn xs danger",
+											text: ownerId ? `卸下并分解(+${qm.dismantleCrit}暴)` : `♻ 分解(+${qm.dismantleMat}${matShort}/+${qm.dismantleCrit}暴)`,
+											onClick: () => {
+												if ((ownerId || eq.quality === "legend") && !confirm(`确定${ownerId ? `从【${SPIRIT_MAP[ownerId]?.shortName || "将灵"}】卸下并` : ""}分解【${qm.label}·${tpl?.name || eq.templateId}】？（返还 ${sm?.materialLabel || "材料"} +${qm.dismantleMat}、暴击值 +${qm.dismantleCrit}）`)) {
+													return;
+												}
+												const r = dismantleSpiritEquip(meta, eq.uid, { allowEquipped: Boolean(ownerId) });
+												showToast(r.msg, 2400);
+												notify();
+												render();
+											},
+										}),
+									],
 						});
 					})
 				);
 
-		return el("div", {}, [topCard, bagHeader, bagBody]);
+		return el("div", { class: "fh-ws-forge-scroll" }, [topCard, dismantleBar, bagHeader, bagBody]);
 	}
 
 	function render() {
@@ -707,7 +871,7 @@ export function openSpiritWorkshopModal({ initialSpiritId = "caoying", initialTa
 							render();
 						},
 					},
-					[iconText("anvil", `锻造室 (${growth.equipBag.length})`, { size: 13 })]
+					[iconText("anvil", `锻造与分解 (${growth.equipBag.length})`, { size: 13 })]
 				),
 			]),
 			el("div", { class: "fh-row", style: { flexWrap: "wrap", gap: "6px" } }, [

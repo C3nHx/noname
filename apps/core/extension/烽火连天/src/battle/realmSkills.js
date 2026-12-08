@@ -3,6 +3,7 @@ import { lib, game, get, _status } from "noname";
 import { BINGJIN_ROUND } from "../constants.js";
 import { pickOne, randInt } from "../core/helpers.js";
 import { cleanRevivedPlayerState, hasDamageNature, isLinkedDamage, reduceDamage } from "./damageUtils.js";
+import { pickLeastValuableCard, pickSmartDiscardCard, pickSmartEnemyTarget } from "./enemyAi.js";
 
 const TYPE_LABEL = { basic: "本", trick: "囊", equip: "备" };
 
@@ -84,7 +85,7 @@ export const realmSkills = {
 		trigger: { source: "damageSource" },
 		filter: e => e.num > 0 && e.card?.name === "sha" && e.player?.isAlive(),
 		async content(_e, trigger, player) {
-			const c = pickOne(trigger.player.getCards("he"));
+			const c = pickSmartDiscardCard(trigger.player, "he");
 			if (c) await trigger.player.discard({ cards: [c] });
 			await player.draw(1);
 		},
@@ -129,9 +130,12 @@ export const realmSkills = {
 		forced: true,
 		trigger: { player: "phaseZhunbeiBegin" },
 		async content(_e, _t, player) {
-			const t = pickOne(game.filterPlayer(p => p.side !== player.side && p.countCards("he") > 0));
+			const t = pickSmartEnemyTarget(
+				player,
+				game.filterPlayer(p => p.side !== player.side && p.countCards("he") > 0)
+			);
 			if (t) {
-				const c = pickOne(t.getCards("he"));
+				const c = pickSmartDiscardCard(t, "he");
 				if (c) await t.discard({ cards: [c] });
 			}
 		},
@@ -626,7 +630,7 @@ export const realmSkills = {
 		trigger: { player: "loseAfter" },
 		filter: (e, p) => _status.currentPhase !== p && e.hs?.length > 0,
 		async content(_e, _t, player) {
-			const t = pickOne(game.filterPlayer(p => p.side !== player.side));
+			const t = pickSmartEnemyTarget(player);
 			if (t) await t.damage({ num: 1, source: player });
 		},
 	},
@@ -930,7 +934,7 @@ export const realmSkills = {
 			} else if (event.triggername === "phaseEnd" && (player.storage.fh_by_mark || 0) > 0) {
 				const m = player.storage.fh_by_mark;
 				player.storage.fh_by_mark = 0;
-				const t = pickOne(game.filterPlayer(p => p.side !== player.side));
+				const t = pickSmartEnemyTarget(player);
 				if (t) {
 					player.logSkill("fh_boss_bingying", t);
 					await t.damage({ num: m, source: player });
@@ -979,13 +983,17 @@ export const realmSkills = {
 	fh_boss_linmo: {
 		trigger: { target: "useCardToTargeted" },
 		// 禁止对【临摹】自身回敬的牌再次触发，防止双临摹乒乓死循环
-		filter: (e, p) => e.targets?.length === 1 && e.card?.name !== "wuxie" && (e.card?.name === "sha" || get.type(e.card) === "trick") && e.getParent?.("useCard")?.skill !== "fh_boss_linmo" && p.isAlive() && p.countCards("h") > 0 && e.player && e.player !== p && e.player.isAlive(),
+		filter: (e, p) => e.targets?.length === 1 && e.card?.name !== "wuxie" && (e.card?.name === "sha" || get.type(e.card) === "trick") && e.getParent?.("useCard")?.skill !== "fh_boss_linmo" && p.isAlive() && p.countCards("h") > 0 && e.player && e.player !== p && e.player.side !== p.side && e.player.isAlive(),
 		async content(_e, trigger, player) {
-			const c = pickOne(player.getCards("h"));
+			const cName = trigger.card?.name;
+			// 仅临摹对敌方有明确收益的攻击/拆控牌，避免白丢关键保命牌
+			if (!["sha", "juedou", "huogong", "guohe", "shunshou"].includes(cName)) return;
+			const allowEssential = (trigger.player.hp || 0) + (trigger.player.hujia || 0) <= 2;
+			const c = pickLeastValuableCard(player, "h", { allowEssential });
 			if (!c) return;
 			await player.discard({ cards: [c] });
-			if (player.isAlive() && trigger.player.isAlive() && player.canUse(trigger.card.name, trigger.player, false)) {
-				await player.useCard({ card: { name: trigger.card.name, isCard: true }, targets: [trigger.player], skill: "fh_boss_linmo" });
+			if (player.isAlive() && trigger.player.isAlive() && player.canUse(cName, trigger.player, false)) {
+				await player.useCard({ card: { name: cName, isCard: true }, targets: [trigger.player], skill: "fh_boss_linmo" });
 			}
 		},
 	},
@@ -993,9 +1001,10 @@ export const realmSkills = {
 	// 16. 枪王境
 	fh_boss_tongxin: {
 		trigger: { global: "damageBegin2" },
-		filter: (e, p) => e.source && e.source !== p && e.source.hasSkill("fh_boss_tongxin") && !e.player.hasSkill("fh_boss_tongxin") && p.countCards("h") > 0,
+		filter: (e, p) => e.num > 0 && e.source && e.source !== p && e.source.side === p.side && e.source.hasSkill("fh_boss_tongxin") && e.player && e.player.side !== p.side && !e.player.hasSkill("fh_boss_tongxin") && p.countCards("h") > 0,
 		async content(_e, trigger, player) {
-			const c = pickOne(player.getCards("h"));
+			const lethal = trigger.player === game.me && (trigger.player.hp || 0) + (trigger.player.hujia || 0) <= (trigger.num || 1) + 2;
+			const c = pickLeastValuableCard(player, "h", { allowEssential: lethal });
 			if (c) {
 				await player.discard({ cards: [c] });
 				trigger.num += 2;
@@ -1046,7 +1055,9 @@ export const realmSkills = {
 		filter: (_e, p) => p.countCards("h") > 0,
 		async content(_e, _t, player) {
 			const c = player.getCards("h").sort((a, b) => get.number(b) - get.number(a))[0];
-			const ally = game.findPlayer(t => t !== player && t.side === player.side);
+			const allies = game.filterPlayer(t => t !== player && t.side === player.side && t.isAlive());
+			allies.sort((a, b) => Number(Boolean(b._fhIsBoss)) - Number(Boolean(a._fhIsBoss)) || b.hp - a.hp);
+			const ally = allies[0];
 			if (c && ally) {
 				await ally.gain({ cards: [c], source: player, animate: "giveAuto" });
 				await ally.draw(Math.min(3, Math.ceil(get.number(c) / 4)));
@@ -1225,7 +1236,10 @@ export const realmSkills = {
 		forced: true,
 		trigger: { player: "phaseZhunbeiBegin" },
 		async content(_e, _t, player) {
-			const t = game.findPlayer(p => p.side !== player.side && p.hp < player.hp);
+			const t = pickSmartEnemyTarget(
+				player,
+				game.filterPlayer(p => p.side !== player.side && p.hp < player.hp)
+			);
 			if (t) await t.damage({ num: 2, source: player });
 		},
 	},
@@ -1234,7 +1248,9 @@ export const realmSkills = {
 		trigger: { player: "phaseZhunbeiBegin" },
 		filter: (_e, p) => p.hp > 1 && game.hasPlayer(t => t.side !== p.side && t.isAlive()),
 		async content(_e, _t, player) {
-			const targets = game.filterPlayer(t => t.side !== player.side && t.isAlive()).slice(0, 2);
+			const enemies = game.filterPlayer(t => t.side !== player.side && t.isAlive());
+			enemies.sort((a, b) => Number(b === game.me) - Number(a === game.me) || a.hp - b.hp);
+			const targets = enemies.slice(0, 2);
 			if (!targets.length) return;
 			for (const t of targets) {
 				if (t.isAlive()) await t.damage({ num: 1, source: player });
@@ -1316,9 +1332,12 @@ export const realmSkills = {
 		},
 		async content(_e, trigger, player) {
 			if (trigger.player === player) {
-				const t = pickOne(game.filterPlayer(p => p.side !== player.side && p.countCards("he") > 0));
+				const t = pickSmartEnemyTarget(
+					player,
+					game.filterPlayer(p => p.side !== player.side && p.countCards("he") > 0)
+				);
 				if (t) {
-					const c = pickOne(t.getCards("he"));
+					const c = pickSmartDiscardCard(t, "he");
 					if (c) await t.discard({ cards: [c] });
 				}
 			} else {
@@ -1370,14 +1389,17 @@ export const realmSkills = {
 			await player.draw(isHardHigh ? 6 : 4);
 		},
 	},
-	// 黄巾境 · 张梁：失牌（含使用/打出）后随机横置一名未横置角色
+	// 黄巾境 · 张梁：失牌（含使用/打出）后优先横置未横置的敌对角色（不再主动横置己方队友送铁索）
 	fh_npc_zhangliang_link: {
 		forced: true,
 		usable: 2,
 		trigger: { player: "loseAfter" },
-		filter: e => (e.cards?.length || 0) > 0 && game.hasPlayer(p => p.isAlive() && !p.isLinked()),
+		filter: (e, p) => (e.cards?.length || 0) > 0 && game.hasPlayer(t => t.isAlive() && !t.isLinked() && t.side !== p.side),
 		async content(_e, _t, player) {
-			const t = pickOne(game.filterPlayer(p => p.isAlive() && !p.isLinked()));
+			const t = pickSmartEnemyTarget(
+				player,
+				game.filterPlayer(p => p.isAlive() && !p.isLinked() && p.side !== player.side)
+			);
 			if (t) {
 				await t.link(true);
 				game.log(player, "触发【雷缚】，横置了", t);
@@ -1607,7 +1629,7 @@ export const realmSkills = {
 		trigger: { global: "dying" },
 		filter: (e, p) => e.player && e.player.side === p.side && e.player.hp <= 0 && p.countCards("he") > 0,
 		async content(_e, trigger, player) {
-			const c = pickOne(player.getCards("he"));
+			const c = pickLeastValuableCard(player, "he");
 			if (!c) return;
 			await player.discard({ cards: [c] });
 			if (trigger.player.isAlive() || trigger.player.hp <= 0) {

@@ -634,14 +634,22 @@ export function unequipSlotOnSpirit(meta, spiritId, slot) {
 	return { ok: true, msg: "已卸下装备" };
 }
 
-/** 分解单件装备（返还对应材料 + 累计暴击值） */
-export function dismantleSpiritEquip(meta, equipUid) {
+/** 分解单件装备（返还对应材料 + 累计暴击值；allowEquipped=true 时自动先卸下再分解） */
+export function dismantleSpiritEquip(meta, equipUid, { allowEquipped = false } = {}) {
 	const g = ensureGrowth(meta);
 	const idx = g.equipBag.findIndex(e => e.uid === equipUid);
 	if (idx === -1) return { ok: false, msg: "装备不存在" };
 	const eq = g.equipBag[idx];
 	const owner = findEquipOwner(meta, equipUid);
-	if (owner) return { ok: false, msg: `该装备正被 ${SPIRIT_MAP[owner]?.name} 穿戴，请先卸下` };
+	if (owner) {
+		if (!allowEquipped) {
+			return { ok: false, msg: `该装备正被 ${SPIRIT_MAP[owner]?.name} 穿戴，请先卸下` };
+		}
+		const ownerSt = getSpiritState(meta, owner);
+		if (ownerSt?.equipUids?.[eq.slot] === equipUid) {
+			ownerSt.equipUids[eq.slot] = null;
+		}
+	}
 	const qMeta = EQUIP_QUALITY_META[eq.quality] || EQUIP_QUALITY_META.common;
 	const slotMeta = EQUIP_SLOT_MAP[eq.slot];
 	g.equipBag.splice(idx, 1);
@@ -654,16 +662,44 @@ export function dismantleSpiritEquip(meta, equipUid) {
 		ok: true,
 		critGain: qMeta.dismantleCrit,
 		matGain: qMeta.dismantleMat,
+		materialKey: slotMeta?.materialKey || "",
 		msg: `分解成功：${slotMeta?.materialLabel || "材料"} +${qMeta.dismantleMat}，暴击值 +${qMeta.dismantleCrit}（${g.resources.critValue}/${FORGE_CRIT_THRESHOLD}）`,
 	};
 }
 
-/** 一键分解未穿戴的低品质装备（maxQuality = "common" | "rare"） */
-export function dismantleUnusedByQuality(meta, maxQuality = "common") {
+/** 预览指定品质上限内可一键分解的闲置装备数量与预计收益（maxQuality = "common" | "rare" | "epic" | "all"） */
+export function previewDismantleUnused(meta, maxQuality = "common") {
 	const g = ensureGrowth(meta);
-	const capRank = EQUIP_QUALITY_RANK[maxQuality] ?? 0;
-	const toRemove = g.equipBag.filter(e => (EQUIP_QUALITY_RANK[e.quality] ?? 0) <= capRank && !findEquipOwner(meta, e.uid));
-	if (!toRemove.length) return { ok: false, msg: "没有符合条件的未穿戴装备" };
+	const capRank = maxQuality === "all" ? 99 : EQUIP_QUALITY_RANK[maxQuality] ?? 0;
+	const list = g.equipBag.filter(e => (EQUIP_QUALITY_RANK[e.quality] ?? 0) <= capRank && !findEquipOwner(meta, e.uid));
+	let totalCrit = 0;
+	const mats = { ore: 0, cloth: 0, jade: 0 };
+	for (const eq of list) {
+		const qMeta = EQUIP_QUALITY_META[eq.quality] || EQUIP_QUALITY_META.common;
+		const slotMeta = EQUIP_SLOT_MAP[eq.slot];
+		totalCrit += qMeta.dismantleCrit;
+		if (slotMeta) mats[slotMeta.materialKey] += qMeta.dismantleMat;
+	}
+	return { count: list.length, totalCrit, mats, uids: list.map(e => e.uid) };
+}
+
+/** 批量分解指定 UID 列表的装备（默认自动跳过已穿戴，返回汇总材料与暴击值） */
+export function dismantleSelectedEquips(meta, equipUids = [], { allowEquipped = false } = {}) {
+	const g = ensureGrowth(meta);
+	const uidSet = new Set(Array.isArray(equipUids) ? equipUids : []);
+	if (!uidSet.size) return { ok: false, msg: "请先选择要分解的装备" };
+	const toRemove = [];
+	for (const eq of g.equipBag) {
+		if (!uidSet.has(eq.uid)) continue;
+		const owner = findEquipOwner(meta, eq.uid);
+		if (owner) {
+			if (!allowEquipped) continue;
+			const ownerSt = getSpiritState(meta, owner);
+			if (ownerSt?.equipUids?.[eq.slot] === eq.uid) ownerSt.equipUids[eq.slot] = null;
+		}
+		toRemove.push(eq);
+	}
+	if (!toRemove.length) return { ok: false, msg: "所选装备均在穿戴中或不存在" };
 	let totalCrit = 0;
 	const mats = { ore: 0, cloth: 0, jade: 0 };
 	const removeSet = new Set(toRemove.map(e => e.uid));
@@ -679,7 +715,24 @@ export function dismantleUnusedByQuality(meta, maxQuality = "common") {
 	g.resources.cloth += mats.cloth;
 	g.resources.jade += mats.jade;
 	saveMeta(meta);
-	return { ok: true, count: toRemove.length, totalCrit, msg: `一键分解 ${toRemove.length} 件装备：暴击值 +${totalCrit}（铁+${mats.ore} 布+${mats.cloth} 玉+${mats.jade}）` };
+	const matParts = [];
+	if (mats.ore) matParts.push(`铁+${mats.ore}`);
+	if (mats.cloth) matParts.push(`布+${mats.cloth}`);
+	if (mats.jade) matParts.push(`玉+${mats.jade}`);
+	return {
+		ok: true,
+		count: toRemove.length,
+		totalCrit,
+		mats,
+		msg: `批量分解 ${toRemove.length} 件装备：暴击值 +${totalCrit}${matParts.length ? `（${matParts.join(" ")}）` : ""}`,
+	};
+}
+
+/** 一键分解未穿戴的低品质装备（maxQuality = "common" | "rare" | "epic" | "all"） */
+export function dismantleUnusedByQuality(meta, maxQuality = "common") {
+	const preview = previewDismantleUnused(meta, maxQuality);
+	if (!preview.count) return { ok: false, msg: "没有符合条件的未穿戴装备" };
+	return dismantleSelectedEquips(meta, preview.uids, { allowEquipped: false });
 }
 
 /** 洗练装备随机附加词条（支持锁定其中 1 条刷“双红”） */

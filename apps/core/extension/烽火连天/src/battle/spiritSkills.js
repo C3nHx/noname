@@ -5,7 +5,7 @@ import { lib, game, ui, get, _status } from "noname";
 import { SPIRITS } from "../data/spirits.js";
 import { SPIRIT_EQUIP_TEMPLATES } from "../data/spiritEquips.js";
 import { getCharInfo, getEligibleGeneralPool, pickOne, randInt, resolveSkillId, sampleUnique } from "../core/helpers.js";
-import { getPrivateDiscardCards, isCardInPrivateDiscard, takeCardsFromPrivateDiscard } from "./privatePile.js";
+import { findPrivatePileCards, getPrivateDiscardCards, isCardInPrivateDiscard, takeCardsFromPrivateDiscard } from "./privatePile.js";
 import { reduceDamage } from "./damageUtils.js";
 
 /** 读取当前牌局将灵快照 */
@@ -117,6 +117,18 @@ function findZoneCards(zone, filterFn, n = 1) {
 	const nodes = zone ? Array.from(zone.childNodes || []) : [];
 	const matched = nodes.filter(c => c && filterFn(c));
 	return sampleUnique(matched, Math.min(n, matched.length));
+}
+
+/** 按归属从角色对应牌堆检索至多 n 张牌（主将优先从私人牌堆摘取，不足时兜底公共牌堆，避免公共牌污染私人牌堆） */
+function findPlayerPileCards(target, filterFn, n = 1) {
+	if (n <= 0) return [];
+	if (target && target === game.me) {
+		const priv = findPrivatePileCards(filterFn, { start: "random", limit: n, remove: true });
+		if (priv.length >= n) return priv;
+		const pub = findZoneCards(ui.cardPile, c => filterFn(c) && !priv.includes(c), n - priv.length);
+		return priv.concat(pub);
+	}
+	return findZoneCards(ui.cardPile, filterFn, n);
 }
 
 /** 合并扫描公共弃牌堆与玩家私人弃牌堆中满足条件的卡牌（自动去重） */
@@ -1428,7 +1440,7 @@ export const spiritSkills = {
 			const gained = [];
 			for (const s of sampleUnique(["spade", "heart", "club", "diamond"], 4)) {
 				if (gained.length >= needSuits) break;
-				const cs = findZoneCards(ui.cardPile, c => get.suit(c) === s && !gained.includes(c), 1);
+				const cs = findPlayerPileCards(player, c => get.suit(c) === s && !gained.includes(c), 1);
 				if (cs.length) gained.push(cs[0]);
 			}
 			if (gained.length) {
@@ -1631,7 +1643,7 @@ export const spiritSkills = {
 			incTurnCnt(player, "zgg_1");
 			const q = qIdx(player);
 			const n = q >= 3 ? randInt(2, 4) : q === 2 ? randInt(2, 3) : 1;
-			let tricks = findZoneCards(ui.cardPile, c => get.type(c) === "trick", n);
+			let tricks = findPlayerPileCards(player, c => get.type(c) === "trick", n);
 			if (tricks.length < n) {
 				const extra = takeDiscardCards(c => get.type(c) === "trick" && !tricks.includes(c), n - tricks.length);
 				tricks = tricks.concat(extra);
@@ -1776,7 +1788,7 @@ export const spiritSkills = {
 				}
 				return;
 			}
-			const cs = findZoneCards(ui.cardPile, c => get.suit(c) === "diamond", 1);
+			const cs = findPlayerPileCards(player, c => get.suit(c) === "diamond", 1);
 			if (cs.length) {
 				await player.gain({ cards: cs, animate: "gain2" });
 				game.updateRoundNumber?.();
@@ -2074,7 +2086,7 @@ export const spiritSkills = {
 				if (!t.isAlive()) continue;
 				await t.draw(1);
 				if (q >= 2) {
-					const shas = findZoneCards(ui.cardPile, c => c.name === "sha", q >= 3 ? randInt(1, 2) : 1);
+					const shas = findPlayerPileCards(t, c => c.name === "sha", q >= 3 ? randInt(1, 2) : 1);
 					if (shas.length) {
 						await t.gain({ cards: shas, animate: "gain2" });
 						game.updateRoundNumber?.();
@@ -2703,7 +2715,7 @@ export const spiritSkills = {
 		async content(_e, _t, player) {
 			if (!tryTriggerSp(player, "fh_sp_guohuanghou_1", "sk1")) return;
 			const needType = qIdx(player) === 0 ? "basic" : "trick";
-			const cs = findZoneCards(ui.cardPile, c => get.type(c) === needType, 1);
+			const cs = findPlayerPileCards(player, c => get.type(c) === needType, 1);
 			if (cs.length) {
 				await player.gain({ cards: cs, animate: "gain2" });
 				game.updateRoundNumber?.();
@@ -2802,7 +2814,7 @@ export const spiritSkills = {
 				return;
 			}
 			if (!tryTriggerSp(player, "fh_sp_mazhong_1", "sk1")) return;
-			const cs = findZoneCards(ui.cardPile, c => c.name === "sha", 1);
+			const cs = findPlayerPileCards(player, c => c.name === "sha", 1);
 			if (cs.length) {
 				await player.gain({ cards: cs, animate: "gain2" });
 				game.updateRoundNumber?.();
@@ -2883,7 +2895,7 @@ export const spiritSkills = {
 		filter: (_e, player) => (player.getHistory("damage") || []).length > 0,
 		async content(_e, _t, player) {
 			if (!tryTriggerSp(player, "fh_sp_wenpin_1", "sk1")) return;
-			const cs = findZoneCards(ui.cardPile, c => get.color(c) === "red", 1);
+			const cs = findPlayerPileCards(player, c => get.color(c) === "red", 1);
 			if (cs.length) {
 				await player.gain({ cards: cs, animate: "gain2" });
 				game.updateRoundNumber?.();

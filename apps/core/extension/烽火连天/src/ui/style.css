@@ -1263,6 +1263,23 @@ html[data-resource-mode="text"] .fh-hero h1 {
 	gap: 2px;
 }
 
+.fh-ws-equip-card.fh-batch-selected {
+	box-shadow:
+		0 0 0 2px rgba(248, 113, 113, 0.65),
+		0 4px 14px rgba(220, 38, 38, 0.28);
+}
+
+.fh-ws-dismantle-bar {
+	border-color: rgba(248, 113, 113, 0.42);
+	background: rgba(127, 29, 29, 0.14);
+}
+
+.fh-ws-forge-scroll {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
 .fh-ws-pips {
 	display: flex;
 	gap: 5px;
@@ -2193,6 +2210,17 @@ html[data-resource-mode="text"] .fh-playcard-art {
 	}
 	.fh-modal-workshop .fh-ws-wrap:not(.is-forge) {
 		overflow: hidden;
+	}
+	.fh-modal-workshop .fh-ws-wrap.is-forge {
+		overflow: hidden;
+	}
+	.fh-modal-workshop .fh-ws-wrap.is-forge .fh-ws-forge-scroll {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding-right: 4px;
+		padding-bottom: 12px;
+		-webkit-overflow-scrolling: touch;
 	}
 	.fh-ws-resbar {
 		flex-wrap: nowrap;

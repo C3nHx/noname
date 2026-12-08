@@ -7,7 +7,7 @@ import { REALM_MAP } from "../data/realms.js";
 import { SPIRIT_MAP } from "../data/spirits.js";
 import { collectFloorDisplayedItemIds, getCardDisplayName, getCharInfo, getEligibleGeneralPool, isEquipCard, isMountCard, isTrickCard, makeDeckCard, pickOne, pickWeightedItem, randInt, rollCardChoices, rollCardTuple, sampleUnique } from "../core/helpers.js";
 import { addCardToDeck, addDeputy, addGeneral, addLog, addMaxLife, changeAlignment, changeSilver, consumeOne, grantItem, grantRandomPill, healLife, loseLife, pushPrompt, removeCardFromDeck, removeGeneral, rollJiuweihu } from "../core/runState.js";
-import { blacksmithDeleteCard, buyShopCard, buyShopItem, buyShopPickToken, ensureBlacksmithData, ensureCardShopData, ensureItemShopData, ensureRecruitData, ensureTreasureData, forgeCards, persuadeGeneral, pickTreasureItem, recruitByPickToken, recruitBySilver } from "../core/shop.js";
+import { blacksmithDeleteCard, buyShopCard, buyShopItem, buyShopPickToken, departShop, ensureBlacksmithData, ensureCardShopData, ensureItemShopData, ensureRecruitData, ensureTreasureData, forgeCards, persuadeGeneral, pickTreasureItem, recruitByPickToken, recruitBySilver } from "../core/shop.js";
 import { revealAllFog } from "../core/mapGen.js";
 import { recordStat } from "../core/achievements.js";
 import { getPickTokenCount, isSandboxGrowth } from "../core/spiritGrowth.js";
@@ -623,36 +623,80 @@ export function openBlacksmithModal(run, cell, { onRefresh, onStartBattle }) {
 	});
 }
 
-/** 2. 卡牌商人弹窗（上 3 高级 + 下 5 普通） */
-export function openCardShopModal(run, cell, { onRefresh, onStartBattle }) {
+/** 2. 卡牌商人弹窗（上 3 高级 + 下 5 普通；Roguelike 一次性遭遇，离开后商人消失不可回头购买） */
+export function openCardShopModal(run, cell, { onRefresh, onStartBattle, onOpenDeck, onOpenBag } = {}) {
 	const data = ensureCardShopData(run, cell);
 	const wrap = el("div");
 	let m;
+	let closed = false;
+
+	const leaveShop = ({ silent = false } = {}) => {
+		if (closed) return;
+		closed = true;
+		departShop(run, cell, { keepStockForBattle: false, silent });
+		m?.close();
+		if (!silent) showToast("卡牌商人已收摊离去");
+		onRefresh?.();
+	};
 
 	function render() {
 		wrap.innerHTML = "";
 		wrap.appendChild(
-			el("div", { class: "fh-row-between", style: { marginBottom: "8px" } }, [
+			el("div", { class: "fh-row-between", style: { marginBottom: "8px", flexWrap: "wrap", gap: "6px" } }, [
 				el("span", { class: "fh-muted", text: `碎银余额：${run.silver}${run.passives.includes("hucheer_mianzhao") ? " · 【胡车儿的面罩】装备免费！" : ""}${run.passives.includes("mizhu_zhangben") ? ` · 【糜竺的账本】8折 & 补货(${data.refilled}/5)` : ""}` }),
-				!data.robbed
-					? el("button", {
-							class: "fh-btn sm danger",
-							text: "⚔ 挑战商人",
-							onClick: () => {
-								m.close();
-								onStartBattle({
-									kind: "rob",
-									npcType: "card_shop",
-									r: cell.r,
-									c: cell.c,
-									label: "挑战·卡牌商人",
-									desc: "彩蛋首领战：商人拥有【货架】【移花】【奇货】，每回合直接从本店未售存货抽牌作战！胜出：残暴 +10、130 碎银、宝物三选一、白嫖 1 张本店未售高级牌 + 黑市三选一！",
-									rewardSilver: 130,
-									rewardItem: true,
-								});
-							},
-						})
-					: null,
+				el("div", { class: "fh-row", style: { gap: "6px", flexWrap: "wrap" } }, [
+					onOpenDeck
+						? el("button", {
+								class: "fh-btn sm ghost",
+								text: `牌堆 (${run.deck.length})`,
+								onClick: () => onOpenDeck(),
+							})
+						: null,
+					onOpenBag
+						? el("button", {
+								class: "fh-btn sm ghost",
+								text: "背包",
+								onClick: () =>
+									onOpenBag({
+										onRefresh: () => {
+											onRefresh?.();
+											if (!closed) render();
+										},
+										onTriggerBattle: trigBattle => {
+											leaveShop({ silent: true });
+											onStartBattle?.(trigBattle);
+										},
+										onClose: () => {
+											onRefresh?.();
+											if (!closed) render();
+										},
+									}),
+							})
+						: null,
+					!data.robbed
+						? el("button", {
+								class: "fh-btn sm danger",
+								text: "⚔ 挑战商人",
+								onClick: () => {
+									if (closed) return;
+									closed = true;
+									departShop(run, cell, { keepStockForBattle: true });
+									m.close();
+									onRefresh?.();
+									onStartBattle({
+										kind: "rob",
+										npcType: "card_shop",
+										r: cell.r,
+										c: cell.c,
+										label: "挑战·卡牌商人",
+										desc: "彩蛋首领战：商人拥有【货架】【移花】【奇货】，每回合直接从本店未售存货抽牌作战！胜出：残暴 +10、130 碎银、宝物三选一、白嫖 1 张本店未售高级牌 + 黑市三选一！",
+										rewardSilver: 130,
+										rewardItem: true,
+									});
+								},
+							})
+						: null,
+				]),
 			])
 		);
 
@@ -686,41 +730,102 @@ export function openCardShopModal(run, cell, { onRefresh, onStartBattle }) {
 	onRefresh?.();
 	m = openModal({
 		title: el("span", { class: "fh-ico-text", style: { gap: "8px" } }, [renderAvatar("fh_npc_merchant", "商贾", false, { size: "sm", borderColor: "#67e8f9" }), iconText("cards", "卡牌商人 · 黑市大商", { size: 16, color: "#67e8f9" })]),
-		subtitle: "购买的卡牌直接加入私人牌堆",
+		subtitle: "购买的卡牌直接加入私人牌堆 · 行商过客，离店后即消失不可回头购买",
+		closable: false,
 		body: wrap,
+		footer: [
+			el("span", { class: "fh-muted", style: { marginRight: "auto", color: "#fcd34d", fontSize: "12px" }, text: "⚠ 离开商铺后卡牌商人即刻收摊离去，无法回头再购" }),
+			el("button", {
+				class: "fh-btn ghost",
+				text: "离开商铺（商人离去）",
+				onClick: () => leaveShop(),
+			}),
+		],
 	});
 }
 
-/** 3. 宝物商人弹窗（上 3 高级 + 下 5 普通含副将） */
-export function openItemShopModal(run, cell, { onRefresh, onStartBattle, onProcessPrompts }) {
+/** 3. 宝物商人弹窗（上 3 高级 + 下 5 普通含副将；Roguelike 一次性遭遇，离开后商人消失不可回头购买） */
+export function openItemShopModal(run, cell, { onRefresh, onStartBattle, onProcessPrompts, onOpenSets, onOpenDeck, onOpenBag } = {}) {
 	const data = ensureItemShopData(run, cell);
 	const wrap = el("div");
 	let m;
+	let closed = false;
+
+	const leaveShop = ({ silent = false } = {}) => {
+		if (closed) return;
+		closed = true;
+		departShop(run, cell, { keepStockForBattle: false, silent });
+		m?.close();
+		if (!silent) showToast("宝物商人已收摊离去");
+		onRefresh?.();
+		if (run.pendingPrompts.length) onProcessPrompts?.();
+	};
 
 	function render() {
 		wrap.innerHTML = "";
 		wrap.appendChild(
-			el("div", { class: "fh-row-between", style: { marginBottom: "8px" } }, [
+			el("div", { class: "fh-row-between", style: { marginBottom: "8px", flexWrap: "wrap", gap: "6px" } }, [
 				el("span", { class: "fh-muted", text: `碎银余额：${run.silver}${run.passives.includes("mizhu_zhangben") ? ` · 【糜竺的账本】8折 & 补货(${data.refilled}/5)` : ""}` }),
-				!data.robbed
-					? el("button", {
-							class: "fh-btn sm danger",
-							text: "⚔ 挑战商人",
-							onClick: () => {
-								m.close();
-								onStartBattle({
-									kind: "rob",
-									npcType: "item_shop",
-									r: cell.r,
-									c: cell.c,
-									label: "挑战·宝物商人",
-									desc: "彩蛋首领战：商人持有 3 枚【散财】金印与 1~2 件随机镇店秘宝，每击落 1 枚金印战后额外 +25 碎银！胜出：残暴 +10、150 碎银、宝物三选一、白嫖 1 件本店未售宝物！",
-									rewardSilver: 150,
-									rewardItem: true,
-								});
-							},
-						})
-					: null,
+				el("div", { class: "fh-row", style: { gap: "6px", flexWrap: "wrap" } }, [
+					onOpenSets
+						? el("button", {
+								class: "fh-btn sm ghost",
+								text: "套装",
+								onClick: () => onOpenSets(),
+							})
+						: null,
+					onOpenDeck
+						? el("button", {
+								class: "fh-btn sm ghost",
+								text: `牌堆 (${run.deck.length})`,
+								onClick: () => onOpenDeck(),
+							})
+						: null,
+					onOpenBag
+						? el("button", {
+								class: "fh-btn sm ghost",
+								text: "背包",
+								onClick: () =>
+									onOpenBag({
+										onRefresh: () => {
+											onRefresh?.();
+											if (!closed) render();
+										},
+										onTriggerBattle: trigBattle => {
+											leaveShop({ silent: true });
+											onStartBattle?.(trigBattle);
+										},
+										onClose: () => {
+											onRefresh?.();
+											if (!closed) render();
+										},
+									}),
+							})
+						: null,
+					!data.robbed
+						? el("button", {
+								class: "fh-btn sm danger",
+								text: "⚔ 挑战商人",
+								onClick: () => {
+									if (closed) return;
+									closed = true;
+									departShop(run, cell, { keepStockForBattle: true });
+									m.close();
+									onRefresh?.();
+									onStartBattle({
+										kind: "rob",
+										npcType: "item_shop",
+										r: cell.r,
+										c: cell.c,
+										label: "挑战·宝物商人",
+										desc: "彩蛋首领战：商人持有 3 枚【散财】金印与 1~2 件随机镇店秘宝，每击落 1 枚金印战后额外 +25 碎银！胜出：残暴 +10、150 碎银、宝物三选一、白嫖 1 件本店未售宝物！",
+										rewardSilver: 150,
+										rewardItem: true,
+									});
+								},
+							})
+						: null,
+				]),
 			])
 		);
 
@@ -742,7 +847,7 @@ export function openItemShopModal(run, cell, { onRefresh, onStartBattle, onProce
 							if (run.pendingPrompts.length) {
 								onProcessPrompts?.(() => {
 									onRefresh?.();
-									render();
+									if (!closed) render();
 								});
 							} else render();
 						}
@@ -788,17 +893,23 @@ export function openItemShopModal(run, cell, { onRefresh, onStartBattle, onProce
 	onRefresh?.();
 	m = openModal({
 		title: el("span", { class: "fh-ico-text", style: { gap: "8px" } }, [renderAvatar("fh_npc_merchant", "商贾", false, { size: "sm", borderColor: "#fbbf24" }), iconText("vase", "宝物商人 · 黑市大商", { size: 16, color: "#fbbf24" })]),
-		subtitle: "纯碎银交易（仁义降价、残暴涨价）",
+		subtitle: "纯碎银交易（仁义降价、残暴涨价）· 行商过客，离店后即消失不可回头购买",
+		closable: false,
 		body: wrap,
-		onClose: () => {
-			if (run.pendingPrompts.length) onProcessPrompts?.();
-		},
+		footer: [
+			el("span", { class: "fh-muted", style: { marginRight: "auto", color: "#fcd34d", fontSize: "12px" }, text: "⚠ 离开商铺后宝物商人即刻收摊离去，无法回头再购" }),
+			el("button", {
+				class: "fh-btn ghost",
+				text: "离开商铺（商人离去）",
+				onClick: () => leaveShop(),
+			}),
+		],
 	});
 	// 若遭遇触发了【木牛流马】，先弹出提示
 	if (run.pendingPrompts.length) {
 		onProcessPrompts?.(() => {
 			onRefresh?.();
-			render();
+			if (!closed) render();
 		});
 	}
 }
@@ -1106,7 +1217,8 @@ export function openEventModal(run, cell, { onRefresh, onStartBattle, onProcessP
 }
 
 /** 7. 战前备战确认弹窗（可切换主将/AI副将、预览敌方词缀、使用【对敌计策】跳过） */
-export function openBattlePrepModal(run, battle, { onConfirmBattle, onSkipBattle, onOpenRoster, onOpenBag }) {
+export function openBattlePrepModal(run, battle, { onConfirmBattle, onSkipBattle, onCancel, onOpenRoster, onOpenBag } = {}) {
+	const isShopRob = battle.kind === "rob" && (battle.npcType === "card_shop" || battle.npcType === "item_shop");
 	const realm = REALM_MAP[run.currentRealmId];
 	const preview = previewEnemySummary(run, battle);
 	const seating = battle._seatingPlan || null;
@@ -1239,6 +1351,7 @@ export function openBattlePrepModal(run, battle, { onConfirmBattle, onSkipBattle
 	const m = openModal({
 		title: iconText("swords", `战前备战 · ${battle.label}`, { size: 17, color: "#fca5a5" }),
 		subtitle: bossFirst && seating ? `⚠ 首领先手：我方居第 ${seating.meSeatNum}/${seating.totalSeats} 号位（先抗 ${seating.enemiesBeforeMe} 敌、后手 ${seating.enemiesAfterMe} 敌 · 所在境域：${realm?.name || ""}）` : battle.kind === "boss" ? `我方 1 号位先手 · 首领居正对面 C 位（可在扩展设置切换首领先手） · ${realm?.name || ""}` : `我方 1 号位先手 · 所在境域：${realm?.name || ""}`,
+		closable: !isShopRob,
 		sceneBg: realm ? getRealmBgUrl(realm.id) : "",
 		body: [
 			battle.desc ? el("div", { class: "fh-side-card", style: { fontSize: "12.5px", color: "#fde68a" }, text: battle.desc }) : null,
@@ -1268,7 +1381,14 @@ export function openBattlePrepModal(run, battle, { onConfirmBattle, onSkipBattle
 			]),
 		],
 		footer: [
-			el("button", { class: "fh-btn ghost", text: "暂缓撤回", onClick: () => m.close() }),
+			el("button", {
+				class: "fh-btn ghost",
+				text: isShopRob ? "放弃挑战（商人离去）" : "暂缓撤回",
+				onClick: () => {
+					m.close();
+					onCancel?.();
+				},
+			}),
 			canSkip
 				? el("button", {
 						class: "fh-btn success",

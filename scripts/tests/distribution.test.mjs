@@ -33,5 +33,6 @@ test("native package fields preserve platform version requirements", () => {
 	assert.match(nativeVersions.marketing, /^\d+\.\d+\.\d+$/);
 	assert.match(nativeVersions.build, /^[1-9]\d*$/);
 	assert.match(nativeVersions.windows, /^\d+\.\d+\.\d+\.\d+$/);
-	assert.equal(nativeVersions.androidCode, 111070005);
+	const [major, minor, patch] = distribution.upstreamVersion.split(".").map(Number);
+	assert.equal(nativeVersions.androidCode, major * 100000000 + minor * 1000000 + patch * 10000 + distribution.revision);
 });

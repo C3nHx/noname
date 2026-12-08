@@ -4,6 +4,7 @@ import { MODE_NAME } from "./constants.js";
 import { syncFenghuoBannedConfig } from "./core/helpers.js";
 import { directReload, loadRun, saveRun } from "./core/storage.js";
 import { buildAllSkillsAndTranslate, buildCustomCharacters, registerFenghuoRuntime } from "./battle/register.js";
+import { calcFenghuoAttitude } from "./battle/enemyAi.js";
 import { buildEnemySpecs, checkFenghuoResult, launchBattle, resetArenaForNextBattle, teardownBattleToOverlay, unwindPreviousBattleLoop } from "./battle/controller.js";
 import { resolveArtUrl, SCENE_ART } from "./ui/art.js";
 import { ensureStyleLoaded, getOverlayHost, leaveFenghuoViewportMode } from "./ui/components.js";
@@ -204,14 +205,10 @@ export function createFenghuoModeConfig() {
 		},
 		get: {
 			attitude(from, to) {
-				if (!from || !to) return 0;
-				if (from.side === to.side) return 6;
-				return -6;
+				return calcFenghuoAttitude(from, to);
 			},
 			rawAttitude(from, to) {
-				if (!from || !to) return 0;
-				if (from.side === to.side) return 6;
-				return -6;
+				return calcFenghuoAttitude(from, to);
 			},
 		},
 		element: {
@@ -233,7 +230,7 @@ export function createFenghuoModeConfig() {
 				<li><b>三档难度</b>：简单（休闲 3 层）、普通（5 层）、困难（7 层，首领 BOSS 率先行动，6–7 层激活高层境域词缀，解锁「乐舞套」）。</li>
 				<li><b>私人牌堆（烽火）</b>：玩家摸牌替换为从私人牌堆随机抽取，弃牌回收至私人弃牌堆并在摸空后自动洗回。</li>
 				<li><b>反拖延规则</b>：对局超过 10 轮后，每名角色回合结束时失去 1 点体力（兵尽）；公共牌堆洗牌超过 10 次判定失败。</li>
-				<li><b>五大固定建筑</b>：每层必刷铁匠铺、卡牌商人、宝物商人、招募台与宝物台；悬停顶部锦旗可查看本层剩余未探信息。</li>
+				<li><b>五大固定建筑</b>：每层必刷铁匠铺、卡牌商人、宝物商人、招募台与宝物台（商人离店即消失，不可回头购买）；悬停顶部锦旗可查看本层剩余未探信息。</li>
 				<li><b>套装与道具</b>：收录 BWIKI 全量 157 件道具（22 主动 + 95 被动 + 40 消耗）与 11 大套装；替换/重铸部件不减少已收集套装计数。</li>
 				<li><b>AI 副将</b>：副将作为独立友方单位登场，固定由 AI 托管。</li>
 			</ul>`,

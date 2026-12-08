@@ -3,6 +3,7 @@ import { lib, game, get, _status } from "noname";
 import { pickOne, randInt } from "../core/helpers.js";
 import { PUYUAN_POOL } from "../data/decks.js";
 import { hasDamageNature, reduceDamage } from "./damageUtils.js";
+import { pickLeastValuableCard, pickSmartDiscardCard } from "./enemyAi.js";
 
 /** 宝物商人压箱底秘宝池（适配敌方 AI，避免引用我方私人牌堆造成异常） */
 export const MERCHANT_RELIC_SKILLS = ["fh_npc_relic_thunder", "fh_npc_relic_thorns", "fh_npc_relic_mirror", "fh_npc_relic_leech", "fh_npc_relic_haste"];
@@ -173,7 +174,7 @@ export const npcSkills = {
 			if (!player.storage.fh_smith_counter_used && trigger.source && trigger.source !== player && trigger.source.isAlive()) {
 				player.storage.fh_smith_counter_used = true;
 				if (trigger.source.countCards("e") > 0 && trigger.source.countCards("h") > 0) {
-					const drop = pickOne(trigger.source.getCards("h"));
+					const drop = pickSmartDiscardCard(trigger.source, "h");
 					if (drop) {
 						await trigger.source.discard({ cards: [drop] });
 						game.log(player, "【震甲】余波震落了", trigger.source, "的 1 张手牌！");
@@ -262,9 +263,9 @@ export const npcSkills = {
 			const target = game.me;
 			if (!hs.length || !target?.isAlive()) return;
 			player.storage.fh_npc_qh_round = game.roundNumber || 1;
-			const cost = pickOne(hs);
+			const cost = pickLeastValuableCard(player, "h") || pickOne(hs);
 			await player.discard({ cards: [cost] });
-			const preferGuohe = target.countCards("he") > 0 && Math.random() < 0.6;
+			const preferGuohe = target.countCards("e") > 0 || (target.countCards("h") > 0 && target.countCards("h") <= 3);
 			const vName = preferGuohe ? "guohe" : "wanjian";
 			if (lib.card?.[vName] && player.canUse(vName, target, false)) {
 				game.log(player, `发动【奇货】，抛售 1 张余牌视为使用【${lib.translate?.[vName] || vName}】！`);
@@ -337,7 +338,7 @@ export const npcSkills = {
 		trigger: { player: "damageEnd" },
 		filter: (e, p) => e.num > 0 && e.card?.name === "sha" && e.source && e.source !== p && e.source.isAlive() && e.source.countCards("h") > 0,
 		async content(_e, trigger, player) {
-			const c = pickOne(trigger.source.getCards("h"));
+			const c = pickSmartDiscardCard(trigger.source, "h");
 			if (c) {
 				await trigger.source.discard({ cards: [c] });
 				game.log(player, "【荆棘宝甲】反震，弃置了", trigger.source, "的 1 张手牌！");
@@ -408,7 +409,7 @@ export const npcSkills = {
 		trigger: { source: "damageSource" },
 		filter: (e, p) => e.num > 0 && e.player && e.player !== p && e.player.isAlive() && e.player.countCards("he") > 0,
 		async content(_e, trigger, player) {
-			const c = pickOne(trigger.player.getCards("he"));
+			const c = pickSmartDiscardCard(trigger.player, "he");
 			if (c) {
 				await trigger.player.discard({ cards: [c] });
 				await player.draw(1);

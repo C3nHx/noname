@@ -6,6 +6,7 @@ import { SPIRIT_MAP } from "../data/spirits.js";
 import { collectFloorDisplayedItemIds, getCharInfo, getSetStatus, pickWeightedItem, resolveCharacterId } from "../core/helpers.js";
 import { findPathTo, getFloorBannerStats, revealAround } from "../core/mapGen.js";
 import { addLog, changeSilver, consumeOne, enterFloor, grantItem, onRoadblockCleared } from "../core/runState.js";
+import { cleanupDepartedShops, departShop, isShopNodeType, releaseActiveShopCell } from "../core/shop.js";
 import { recordStat } from "../core/achievements.js";
 import { saveRun } from "../core/storage.js";
 import { getPortraitArtUrl, getRealmBgUrl } from "./art.js";
@@ -32,6 +33,10 @@ const CELL_STYLE = {
 };
 
 export function renderMapView(root, run, { onLaunchBattle, onExitToLobby }) {
+	// 清理已遭遇但未在交互中的残留商人格（如刷新重进或挑战商人战败返回地图），彻底从地图消失
+	if (run.phase === "map" && !run.pendingBattle && !run.pendingReward) {
+		cleanupDepartedShops(run);
+	}
 	const diffCfg = DIFFICULTIES[run.difficulty] || DIFFICULTIES.easy;
 	const realm = REALM_MAP[run.currentRealmId] || REALM_MAP.huangjin;
 	const map = run.map;
@@ -48,11 +53,25 @@ export function renderMapView(root, run, { onLaunchBattle, onExitToLobby }) {
 		});
 
 	const startBattleWithPrep = battle => {
+		const isShopRob = battle.kind === "rob" && isShopNodeType(battle.npcType);
+		const robCell = isShopRob && battle.r != null && battle.c != null ? map.grid[battle.r]?.[battle.c] : null;
 		openBattlePrepModal(run, battle, {
-			onConfirmBattle: () => onLaunchBattle(battle),
+			onConfirmBattle: () => {
+				if (robCell) releaseActiveShopCell(robCell);
+				onLaunchBattle(battle);
+			},
+			onCancel: () => {
+				if (robCell) {
+					departShop(run, robCell, { keepStockForBattle: false });
+					showToast("已放弃挑战，商人已收摊离去");
+					refresh();
+				}
+			},
 			onSkipBattle: () => {
 				run.skipNextBattle = false;
-				if (battle.r != null && battle.c != null) {
+				if (robCell) {
+					departShop(run, robCell, { keepStockForBattle: false });
+				} else if (battle.r != null && battle.c != null) {
 					map.grid[battle.r][battle.c].cleared = true;
 				}
 				addLog(run, `发动【对敌计策】跳过了「${battle.label}」`);
@@ -60,8 +79,20 @@ export function renderMapView(root, run, { onLaunchBattle, onExitToLobby }) {
 				showToast("已跳过该场战斗！");
 				refresh();
 			},
-			onOpenRoster: () => openRosterModal(run, refresh),
-			onOpenBag: () => openBagModal(run, { onRefresh: refresh, onTriggerBattle: startBattleWithPrep, onProcessPrompts: runPrompts }),
+			onOpenRoster: () =>
+				openRosterModal(run, refresh, {
+					onClose: () => startBattleWithPrep(battle),
+				}),
+			onOpenBag: () =>
+				openBagModal(run, {
+					onRefresh: refresh,
+					onTriggerBattle: nextBattle => {
+						if (robCell) departShop(run, robCell, { keepStockForBattle: false });
+						startBattleWithPrep(nextBattle);
+					},
+					onProcessPrompts: runPrompts,
+					onClose: () => startBattleWithPrep(battle),
+				}),
 		});
 	};
 
@@ -126,7 +157,8 @@ export function renderMapView(root, run, { onLaunchBattle, onExitToLobby }) {
 			const path = findPathTo(map, r, c);
 			const reachable = !isPlayer && path !== null && cell.type !== NODE_TYPES.WALL;
 			const meta = CELL_STYLE[cell.type] || CELL_STYLE[NODE_TYPES.EMPTY];
-			const canReopen = isPlayer && !cell.cleared && [NODE_TYPES.BLACKSMITH, NODE_TYPES.CARD_SHOP, NODE_TYPES.ITEM_SHOP, NODE_TYPES.RECRUIT, NODE_TYPES.TREASURE].includes(cell.type);
+			// 卡牌商人与宝物商人为一次性行商，不可重开或回头购买
+			const canReopen = isPlayer && !cell.cleared && [NODE_TYPES.BLACKSMITH, NODE_TYPES.RECRUIT, NODE_TYPES.TREASURE].includes(cell.type);
 			const cls = ["fh-cell", meta.cls, cell.cleared ? "cleared" : "", reachable || canReopen ? "reachable" : "", isPlayer ? "player" : ""].filter(Boolean).join(" ");
 
 			const labelText = cell.type === NODE_TYPES.BOSS && !cell.cleared ? realm.boss.name : cell.type === NODE_TYPES.TREASURE && cell.data?.special && !cell.cleared ? "高级宝台" : cell.cleared && cell.type !== NODE_TYPES.START && cell.type !== NODE_TYPES.EMPTY ? "已探" : meta.label;
@@ -246,12 +278,36 @@ export function renderMapView(root, run, { onLaunchBattle, onExitToLobby }) {
 		}
 		if (cell.type === NODE_TYPES.CARD_SHOP && !cell.cleared) {
 			refresh();
-			openCardShopModal(run, cell, { onRefresh: refresh, onStartBattle: startBattleWithPrep });
+			openCardShopModal(run, cell, {
+				onRefresh: refresh,
+				onStartBattle: startBattleWithPrep,
+				onOpenDeck: () => openDeckModal(run),
+				onOpenBag: opts =>
+					openBagModal(run, {
+						onRefresh: opts?.onRefresh || refresh,
+						onTriggerBattle: opts?.onTriggerBattle || startBattleWithPrep,
+						onProcessPrompts: runPrompts,
+						onClose: opts?.onClose,
+					}),
+			});
 			return;
 		}
 		if (cell.type === NODE_TYPES.ITEM_SHOP && !cell.cleared) {
 			refresh();
-			openItemShopModal(run, cell, { onRefresh: refresh, onStartBattle: startBattleWithPrep, onProcessPrompts: runPrompts });
+			openItemShopModal(run, cell, {
+				onRefresh: refresh,
+				onStartBattle: startBattleWithPrep,
+				onProcessPrompts: runPrompts,
+				onOpenSets: () => openSetsModal(run),
+				onOpenDeck: () => openDeckModal(run),
+				onOpenBag: opts =>
+					openBagModal(run, {
+						onRefresh: opts?.onRefresh || refresh,
+						onTriggerBattle: opts?.onTriggerBattle || startBattleWithPrep,
+						onProcessPrompts: runPrompts,
+						onClose: opts?.onClose,
+					}),
+			});
 			return;
 		}
 		if (cell.type === NODE_TYPES.RECRUIT && !cell.cleared) {

@@ -8,6 +8,7 @@ import { ITEM_SKILL_BINDINGS, itemSkills, itemTranslate } from "./itemSkills.js"
 import { realmSkills, realmTranslate } from "./realmSkills.js";
 import { spiritSkills, spiritTranslate } from "./spiritSkills.js";
 import { npcSkills, npcTranslate } from "./npcSkills.js";
+import { enemyAiSkills, enemyAiTranslate } from "./enemyAi.js";
 import { getCustomCharImg } from "../ui/art.js";
 
 /** 构建副将与 PVE 专属 NPC 武将定义（附带专属原创立绘 / 本体立绘路径） */
@@ -74,6 +75,7 @@ export function buildAllSkillsAndTranslate() {
 		...realmSkills,
 		...spiritSkills,
 		...npcSkills,
+		...enemyAiSkills,
 	};
 	const translate = {
 		...privatePileTranslate,
@@ -82,6 +84,7 @@ export function buildAllSkillsAndTranslate() {
 		...realmTranslate,
 		...spiritTranslate,
 		...npcTranslate,
+		...enemyAiTranslate,
 	};
 	for (const sk of Object.values(skill)) {
 		// 补齐限定技标准引擎元数据，确保动态注入路径也能正确显示标记与置灰状态

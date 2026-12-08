@@ -671,7 +671,7 @@ function openPrivatePileModal() {
 	switchTab("pile");
 	openModal({
 		title: "私人牌堆详情（烽火）",
-		subtitle: "你的摸牌将从此牌堆随机抽取；你的弃牌归入私人弃牌堆并在摸空后自动洗回。",
+		subtitle: "牌堆有序排列（队首=牌堆顶，队尾=牌堆底）；你的摸牌、牌堆底、观星与判定均作用于此，弃牌归入私人弃牌堆并在摸空后自动洗回。",
 		body: [el("div", { class: "fh-tabs" }, [tabPile, tabDisc]), content],
 	});
 }
@@ -881,6 +881,17 @@ function openBattleGearModal(run) {
 	}
 
 	function renderEnemiesTab() {
+		const deckSum = _status.fhEnemyDeckSummary;
+		if (deckSum) {
+			content.appendChild(
+				el("div", { class: "fh-side-card", style: { marginBottom: "8px", borderColor: "rgba(251,146,60,0.42)", background: "rgba(194,65,12,0.1)" } }, [
+					el("div", { class: "fh-row-between", style: { flexWrap: "wrap", gap: "6px" } }, [
+						el("strong", { text: deckSum.mode === "fenghuo" ? "敌方公共牌堆（烽火专属压制牌库）" : "敌方公共牌堆（无名杀全局牌堆）", style: { color: "#fdba74", fontSize: "12.5px" } }),
+						el("span", { class: "fh-muted", style: { fontSize: "11.5px" }, text: `共 ${deckSum.total} 张 · 乐不思蜀 ${deckSum.lebu} · 兵粮寸断 ${deckSum.bingliang} · 控场牌 ${deckSum.control} · 群攻 ${deckSum.aoe}` }),
+					]),
+				])
+			);
+		}
 		const others = [...(game.players || []), ...(game.dead || [])].filter(p => p && p !== game.me).sort((a, b) => (a.getSeatNum?.() || 99) - (b.getSeatNum?.() || 99));
 		const meSeat = game.me?.getSeatNum?.() || 0;
 		let shown = 0;
@@ -891,7 +902,7 @@ function openBattleGearModal(run) {
 			const seatNum = p.getSeatNum?.() || 0;
 			const seatTag = seatNum > 0 ? `${seatNum}号位${!isAlly && meSeat > 1 ? (seatNum === 1 ? "·先手" : seatNum < meSeat ? "·先动" : "·后动") : ""} · ` : "";
 			const roleTag = isAlly ? "友方副将" : p._fhIsBoss ? "首领" : "敌将";
-			const skList = [...new Set(Array.isArray(p.skills) ? p.skills : [])].filter(sk => sk !== "fh_bingjin" && lib.skill?.[sk] && !lib.skill[sk].sub);
+			const skList = [...new Set(Array.isArray(p.skills) ? p.skills : [])].filter(sk => sk !== "fh_bingjin" && sk !== "fh_enemy_tactics" && lib.skill?.[sk] && !lib.skill[sk].sub);
 			const metas = skList.map(getSkillDisplayMeta);
 			const hitSelf = matchQuery(name, roleTag);
 			const matchedMetas = hitSelf ? metas : metas.filter(m => matchQuery(m.name, m.info, m.id));

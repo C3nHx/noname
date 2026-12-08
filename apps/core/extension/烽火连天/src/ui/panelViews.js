@@ -14,10 +14,11 @@ import { el, openModal, renderAvatar, renderDeckCard, renderGeneralChip, renderI
 import { iconText } from "./icons.js";
 
 /** 打开背包面板（主动 / 被动 / 消耗品直接使用） */
-export function openBagModal(run, { onRefresh, onTriggerBattle, onProcessPrompts }) {
+export function openBagModal(run, { onRefresh, onTriggerBattle, onProcessPrompts, onClose } = {}) {
 	let activeTab = "consumable";
 	const wrap = el("div");
 	let modalRef;
+	let skipCloseCb = false;
 
 	function render() {
 		wrap.innerHTML = "";
@@ -103,13 +104,21 @@ export function openBagModal(run, { onRefresh, onTriggerBattle, onProcessPrompts
 					if (!res.ok) return;
 					onRefresh?.();
 					if (res.triggerBattle) {
+						skipCloseCb = true;
 						modalRef.close();
 						onTriggerBattle?.(res.triggerBattle);
 						return;
 					}
 					if (run.pendingPrompts.length) {
+						skipCloseCb = true;
 						modalRef.close();
-						onProcessPrompts?.();
+						let resumed = false;
+						onProcessPrompts?.(() => {
+							if (!resumed && !run.pendingPrompts.length) {
+								resumed = true;
+								onClose?.();
+							}
+						});
 						return;
 					}
 					render();
@@ -121,7 +130,14 @@ export function openBagModal(run, { onRefresh, onTriggerBattle, onProcessPrompts
 	}
 
 	render();
-	modalRef = openModal({ title: "行囊背包", subtitle: "主动限 1 件（替换保留套装进度） · 被动同种限 1 件 · 消耗品不限数量", body: wrap });
+	modalRef = openModal({
+		title: "行囊背包",
+		subtitle: "主动限 1 件（替换保留套装进度） · 被动同种限 1 件 · 消耗品不限数量",
+		body: wrap,
+		onClose: () => {
+			if (!skipCloseCb) onClose?.();
+		},
+	});
 }
 
 /** 打开 11 大套装进度面板 */
@@ -192,7 +208,7 @@ export function openDeckModal(run) {
 }
 
 /** 打开阵容管理面板（切换出战主将 + 选择 AI 副将 + 查看将灵） */
-export function openRosterModal(run, onRefresh) {
+export function openRosterModal(run, onRefresh, { onClose } = {}) {
 	const wrap = el("div");
 	function render() {
 		wrap.innerHTML = "";
@@ -298,7 +314,7 @@ export function openRosterModal(run, onRefresh) {
 		}
 	}
 	render();
-	openModal({ title: "阵容编成", subtitle: "战前可随时切换主将与是否携带 AI 副将", body: wrap });
+	openModal({ title: "阵容编成", subtitle: "战前可随时切换主将与是否携带 AI 副将", body: wrap, onClose });
 }
 
 /** 打开全量图鉴与本地成就面板（157 道具 / 11 套装 / 24 境 / 全成就） */
