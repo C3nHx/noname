@@ -212,9 +212,31 @@ export function createFenghuoModeConfig() {
 			rawAttitude(from, to) {
 				return calcFenghuoAttitude(from, to);
 			},
+			zhu(player, skill) {
+				if (typeof player === "string") {
+					skill = player;
+					player = null;
+				}
+				if (!game.zhu || !game.zhu.isZhu) return null;
+				if (skill && !game.zhu.hasSkill(skill)) return null;
+				if (player && player.side !== undefined && game.zhu.side !== undefined && player.side !== game.zhu.side) {
+					return null;
+				}
+				return game.zhu;
+			},
 		},
 		element: {
 			player: {
+				isZhu2() {
+					return Boolean(this.isZhu);
+				},
+				hasZhuSkill(skill, player) {
+					if (!this.hasSkill(skill)) return false;
+					if (player && this.side !== undefined && player.side !== undefined && this.side !== player.side) {
+						return false;
+					}
+					return true;
+				},
 				isFriendOf(target) {
 					return !!target && this.side === target.side;
 				},

@@ -938,7 +938,7 @@ export function previewEnemySummary(run, battle) {
 	});
 }
 
-/** 首战前记录全局牌堆与全局技能干净快照，便于原地无刷新重置下一场战斗 */
+/** 首战前记录全局牌堆、全局技能与阶段/轮次/洗牌钩子干净快照，便于原地无刷新重置下一场战斗 */
 function captureEngineBaseSnapshot() {
 	if (!_status.fhBaseCardList && Array.isArray(lib.card?.list)) {
 		_status.fhBaseCardList = lib.card.list.map(entry => (Array.isArray(entry) ? entry.slice() : entry));
@@ -946,8 +946,55 @@ function captureEngineBaseSnapshot() {
 	if (!_status.fhBaseGlobalSkills && Array.isArray(lib.skill?.global)) {
 		_status.fhBaseGlobalSkills = lib.skill.global.slice();
 	}
+	if (!_status.fhBaseOnphase && Array.isArray(lib.onphase)) {
+		_status.fhBaseOnphase = lib.onphase.slice();
+	}
+	if (!_status.fhBaseOnround && Array.isArray(lib.onround)) {
+		_status.fhBaseOnround = lib.onround.slice();
+	}
+	if (!_status.fhBaseOnwash && Array.isArray(lib.onwash)) {
+		_status.fhBaseOnwash = lib.onwash.slice();
+	}
 	if (_status.fhBaseBodySensorLen == null && Array.isArray(window?.decadeUI?.bodySensor?.callbacks)) {
 		_status.fhBaseBodySensorLen = window.decadeUI.bodySensor.callbacks.length;
+	}
+}
+
+/** 补全本局 lib.inpile 与 lib.inpile_nature（在保持敌方精炼物理摸牌堆的同时，保留完整军争/扩展/私人卡组印牌名录与杀属性） */
+function supplementBattleInpileMetadata(run) {
+	if (!Array.isArray(lib.inpile) || !Array.isArray(lib.inpile_nature)) return;
+	const banned = new Set([
+		...(Array.isArray(lib.config?.bannedcards) ? lib.config.bannedcards : []),
+		...(Array.isArray(game.bannedcards) ? game.bannedcards : []),
+	]);
+	if (Array.isArray(_status.fhBaseCardList)) {
+		for (const entry of _status.fhBaseCardList) {
+			if (!Array.isArray(entry) || entry.length < 3) continue;
+			const name = entry[2];
+			if (!name || !lib.card?.[name]) continue;
+			if (!entry._replaced && banned.has(name)) continue;
+			lib.inpile.add(name);
+			if (name === "sha" && entry[3]) {
+				lib.inpile_nature.add(entry[3]);
+			}
+		}
+	}
+	if (Array.isArray(run?.deck)) {
+		for (const entry of run.deck) {
+			const name = entry?.name;
+			if (!name || !lib.card?.[name]) continue;
+			lib.inpile.add(name);
+			if (name === "sha" && entry.nature) {
+				lib.inpile_nature.add(entry.nature);
+			}
+		}
+	}
+	if (typeof lib.sort?.card === "function") {
+		lib.inpile.sort(lib.sort.card);
+	}
+	if (lib.nature && typeof lib.nature.keys === "function") {
+		const natures = Array.from(lib.nature.keys());
+		lib.inpile_nature.sort((a, b) => natures.indexOf(a) - natures.indexOf(b));
 	}
 }
 
@@ -1190,17 +1237,45 @@ export function resetArenaForNextBattle() {
 		}
 	}
 
-	// 2. 还原全局技能列表，移除上一场武将通过 info.global 注入的全局技能
+	// 2. 还原全局技能列表，移除上一场武将通过 info.global 注入的全局技能（同步清理 globalmap 与 hook.globalskill）
 	if (Array.isArray(_status.fhBaseGlobalSkills) && Array.isArray(lib.skill?.global)) {
 		const baseSet = new Set(_status.fhBaseGlobalSkills);
 		for (const sk of lib.skill.global.slice()) {
 			if (!baseSet.has(sk)) {
-				lib.skill.global.remove(sk);
+				if (typeof game.removeGlobalSkill === "function") {
+					game.removeGlobalSkill(sk);
+				} else {
+					lib.skill.global.remove(sk);
+				}
 			}
 		}
 	}
 	if (_status.globalSkill && typeof _status.globalSkill === "object") {
 		_status.globalSkill = {};
+	}
+	// 清理上一局通过 player.when() 动态注入的临时闭包技能（注意其通过 defineProperty 设为 enumerable: false，须用 getOwnPropertyNames），并恢复阶段/轮次/洗牌全局钩子基线
+	if (lib.skill && typeof lib.skill === "object") {
+		for (const sk of Object.getOwnPropertyNames(lib.skill)) {
+			if (sk.startsWith("player_when_")) {
+				delete lib.skill[sk];
+				if (lib.translate) delete lib.translate[sk];
+			}
+		}
+	}
+	if (_status.postReconnect && typeof _status.postReconnect === "object") {
+		delete _status.postReconnect.player_when;
+	}
+	if (Array.isArray(_status.fhBaseOnphase) && Array.isArray(lib.onphase)) {
+		lib.onphase.length = 0;
+		lib.onphase.push(..._status.fhBaseOnphase);
+	}
+	if (Array.isArray(_status.fhBaseOnround) && Array.isArray(lib.onround)) {
+		lib.onround.length = 0;
+		lib.onround.push(..._status.fhBaseOnround);
+	}
+	if (Array.isArray(_status.fhBaseOnwash) && Array.isArray(lib.onwash)) {
+		lib.onwash.length = 0;
+		lib.onwash.push(..._status.fhBaseOnwash);
 	}
 
 	// 3. 清理原生与十周年 UI 战场容器（兼容 ui.playerids 为空的情况）
@@ -1283,7 +1358,49 @@ export function resetArenaForNextBattle() {
 	_status.lastPhasedPlayer = null;
 	_status.seatNumSettled = false;
 	_status.roundSkipped = false;
-	_status.characterlist = [];
+	// 还原为 undefined（与引擎初始态一致），确保第 2 战起【刻名】【化身】等按 `if (!_status.characterlist)` 正常初始化武将池
+	delete _status.characterlist;
+	if (Array.isArray(_status.dying)) _status.dying.length = 0;
+	if (Array.isArray(_status.dieClose)) _status.dieClose.length = 0;
+	if (Array.isArray(_status.prehidden_skills)) _status.prehidden_skills.length = 0;
+	if (Array.isArray(_status.renku)) _status.renku.length = 0;
+	if (Array.isArray(_status.sxrmConnectCards)) _status.sxrmConnectCards.length = 0;
+	if (lib.commonArea && typeof lib.commonArea.values === "function") {
+		for (const area of lib.commonArea.values()) {
+			const key = area?.areaStatusName;
+			if (key && Array.isArray(_status[key])) _status[key].length = 0;
+		}
+	}
+	_status.cardtag = {
+		yingbian_zhuzhan: [],
+		yingbian_kongchao: [],
+		yingbian_fujia: [],
+		yingbian_canqu: [],
+		yingbian_force: [],
+	};
+	_status.countDialogs = {};
+	for (const leakKey of [
+		"_rest_return",
+		"changshiMap",
+		"jinhe",
+		"chiling",
+		"binglinchengxiax",
+		"playerDistanceMap",
+		"noclearcountdown",
+		"tempNoButton",
+		"waitingForTransition",
+		"mbbojian",
+		"xinfu_pingcai_finished",
+		"olduoqi_record",
+		"isRoundFilter",
+		"pileTop",
+		"daiyan_notao",
+		"lieshen_map",
+		"dcbenxi_map",
+		"dunshi_list",
+	]) {
+		if (leakKey in _status) delete _status[leakKey];
+	}
 	_status.auto = false;
 	_status.over = false;
 	_status.paused = false;
@@ -1418,6 +1535,7 @@ export async function launchBattle(run, battle, startEvent = null) {
 	if (ui.arena) ui.arena.style.display = "";
 	if (ui.system) ui.system.style.display = "";
 	game.prepareArena(totalSeats);
+	supplementBattleInpileMetadata(run);
 	forceDisableAutoPlay();
 	attachHorizontalWheelSupport();
 	// 必须先为每名角色分配唯一 playerid 并注册到 game.playerMap：
@@ -1432,10 +1550,11 @@ export async function launchBattle(run, battle, startEvent = null) {
 	_status.gameStarted = false;
 	_status.gameDrawed = false;
 
-	// 分配主将（game.me = 0 号位）
+	// 分配主将（game.me = 0 号位；先标记 isZhu = true 确保主公技在 init/reinit 中正常挂载）
 	const me = game.players[0];
 	game.me = me;
 	game.zhu = me;
+	me.isZhu = true;
 	me.identity = "zhu";
 	me.side = true;
 	me.identityShown = true;
@@ -1771,11 +1890,12 @@ export async function launchBattle(run, battle, startEvent = null) {
 	return exitedRun || run;
 }
 
-/** 胜负判定与战后状态落盘 */
+/** 胜负判定与战后状态落盘（兼容 swapControl 临时控敌 _trueMe 与敌将休整/离场 isOut 状态） */
 export function checkFenghuoResult() {
 	if (_status.fhBattleEnded) return;
-	const meAlive = game.me && game.me.isAlive();
-	const enemyAlive = game.hasPlayer(p => p.side === false);
+	const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+	const meAlive = Boolean(hero && hero.isAlive());
+	const enemyAlive = game.hasPlayer(p => p.side === false && p.isAlive(), true);
 	if (!meAlive) {
 		finishBattle(false, "主将阵亡");
 	} else if (!enemyAlive) {

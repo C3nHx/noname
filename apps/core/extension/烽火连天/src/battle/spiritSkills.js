@@ -197,9 +197,9 @@ function pickRandomShuSkill(player) {
 	for (const id of shuIds) {
 		const info = getCharInfo(id);
 		for (const sk of info.skills) {
-			if (owned.has(sk)) continue;
+			if (!sk || owned.has(sk) || sk.startsWith("fh_")) continue;
 			const def = lib.skill[sk];
-			if (!def || def.charlotte || def.sub || def.juexingji || def.dutySkill || def.zhuSkill) continue;
+			if (!def || def.charlotte || def.superCharlotte || def.sub || def.juexingji || def.dutySkill || def.zhuSkill || def.hiddenSkill || def.clanSkill || def.aiOnly) continue;
 			if (!lib.translate[sk]) continue;
 			pool.push(sk);
 		}

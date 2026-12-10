@@ -16,12 +16,20 @@ const origEngine = {
 	getCards: null,
 	getBottomCards: null,
 	getCardPile: null,
+	getPosition: null,
 	cardsGotoPileDom: null,
 	washCard: null,
 	filterInD: null,
 	someInD: null,
 	everyInD: null,
 	olsbzhitianGetCards: null,
+	smyyingshiGetCards: null,
+	cardPileEl: null,
+	cardPileInsertBefore: null,
+	cardPileAppendChild: null,
+	cardPileRemoveChild: null,
+	discardPileEl: null,
+	discardPileRemoveChild: null,
 };
 let patchesInstalled = false;
 
@@ -35,13 +43,28 @@ function isFenghuoPrivateActive() {
 	}
 }
 
-/** 校验某张私人卡牌当前确实静置在私人牌堆/私人弃牌堆中（未被角色持有、未在公共牌堆或处理区） */
+/** 判断某张卡牌当前是否位于仁库、连接牌等挂载在 ui.special 下的全局共享牌区 */
+function isCardInCommonSharedArea(card) {
+	if (!card) return false;
+	if (Array.isArray(_status.renku) && _status.renku.includes(card)) return true;
+	if (Array.isArray(_status.sxrmConnectCards) && _status.sxrmConnectCards.includes(card)) return true;
+	if (lib.commonArea && typeof lib.commonArea.values === "function") {
+		for (const area of lib.commonArea.values()) {
+			const key = area?.areaStatusName;
+			if (key && Array.isArray(_status[key]) && _status[key].includes(card)) return true;
+		}
+	}
+	return false;
+}
+
+/** 校验某张私人卡牌当前确实静置在私人牌堆/私人弃牌堆中（未被角色持有、未在公共牌堆、处理区或仁库等共享特殊区） */
 function isCardRestingInPrivate(card) {
 	if (!card || !card._fhPrivateOwner || card._selfDestroyed) return false;
 	const parent = card.parentNode;
 	if (!parent) return false;
 	if (parent !== ui.special) return false;
 	if (card.destiny && card.destiny !== ui.special) return false;
+	if (isCardInCommonSharedArea(card)) return false;
 	try {
 		if (get.owner(card, "judge")) return false;
 	} catch {
@@ -126,6 +149,7 @@ export function initPrivatePile(player, deckEntries) {
 		discard: [],
 		onChange: null,
 	};
+	ensurePileDomMethodPatches();
 	syncPrivateMark(player);
 }
 
@@ -174,11 +198,11 @@ function parkCardInPrivateSpecial(card) {
 	}
 }
 
-/** 私人牌堆洗回（先清理失效引用并回收残留弃牌，再将私人弃牌堆随机洗入私人牌堆） */
+/** 私人牌堆洗回（先清理失效引用并强制回收全部残留弃牌，再将私人弃牌堆随机洗入私人牌堆） */
 function washPrivatePile() {
 	const st = _status.fhPrivate;
 	if (!st) return false;
-	reclaimPrivateDiscards();
+	reclaimPrivateDiscards({ includeEternal: true });
 	purgeStalePrivateRefs();
 	if (!st.discard.length) return false;
 	const fresh = st.discard.filter(isCardRestingInPrivate);
@@ -380,13 +404,19 @@ export function returnCardToPrivatePile(card) {
 	putCardsToPrivatePile(card, { position: "random" });
 }
 
-/** 将误入公共弃牌堆的玩家私人卡牌回收至私人弃牌堆 */
-export function reclaimPrivateDiscards() {
+/** 判断卡牌是否带有跨回合保留于弃牌堆检索的 eternal_* 永久标记（如【七擒】） */
+function hasEternalGaintag(card) {
+	return Boolean(Array.isArray(card?.gaintag) && card.gaintag.some(tag => typeof tag === "string" && tag.startsWith("eternal_")));
+}
+
+/** 将误入公共弃牌堆的玩家私人卡牌回收至私人弃牌堆（默认保留带 eternal_* 永久标记的牌直至洗牌前，兼容【七擒】等直读检索） */
+export function reclaimPrivateDiscards({ includeEternal = false } = {}) {
 	const st = _status.fhPrivate;
 	if (!st || !ui.discardPile) return;
 	const toMove = [];
 	for (const node of Array.from(ui.discardPile.childNodes)) {
 		if (node && node._fhPrivateOwner) {
+			if (!includeEternal && hasEternalGaintag(node)) continue;
 			toMove.push(node);
 		}
 	}
@@ -426,6 +456,14 @@ export function getPrivateDiscardCards() {
 	if (!st || !Array.isArray(st.discard)) return [];
 	purgeStalePrivateRefs();
 	return st.discard.filter(Boolean);
+}
+
+/** 判断某张卡牌当前是否有效位于私人牌堆 */
+export function isCardInPrivatePile(card) {
+	const st = _status.fhPrivate;
+	if (!st || !card || !Array.isArray(st.pile)) return false;
+	if (!st.pile.includes(card)) return false;
+	return isCardRestingInPrivate(card);
 }
 
 /** 判断某张卡牌当前是否有效位于私人弃牌堆 */
@@ -483,29 +521,35 @@ function tagGuanxingPrompt(ev, prefix) {
 	}
 }
 
-/** 判断当前事件调用栈是否由玩家主将主导且应路由至私人牌堆 */
+/** 判断当前事件调用栈是否由玩家主将主导且应路由至私人牌堆（兼容 swapControl 临时控敌 _trueMe 与多层嵌套子事件） */
 function isPlayerPrivatePileContext() {
 	if (!isFenghuoPrivateActive()) return false;
 	const owner = _status.fhPrivate.owner;
-	if (!owner || owner !== game.me) return false;
-	let ev = _status.event;
+	if (!owner || (owner !== game.me && owner !== game.me?._trueMe)) return false;
+	const ev = _status.event;
 	if (!ev) return false;
 	if (isEndPhasePublicGuanxing(ev)) return false;
-	// 检查当前及直接父事件是否属于全局公共发牌/洗牌/五谷/逐鹿等共享牌池操作
+	// 检查当前及祖先事件链是否属于全局公共发牌/洗牌/五谷/逐鹿等共享牌池操作
+	const seen = new Set();
 	let depth = 0;
 	let cur = ev;
-	while (cur && depth < 5) {
+	while (cur && !seen.has(cur) && depth < 16) {
+		seen.add(cur);
 		if (PUBLIC_SHARED_EVENTS.has(cur.name)) return false;
 		if (cur.name === "useCard" && (cur.card?.name === "wugu" || cur.card?.name === "zhulu_card")) return false;
 		if (cur._fhForcePublicPile) return false;
 		cur = typeof cur.getParent === "function" ? cur.getParent() : cur.parent;
 		depth++;
 	}
-	if (ev.player === owner) return true;
-	// 某些嵌套子事件（如 chooseCardButton / contentBefore）未显式填 player，向上追溯最近 2 层
-	const parent = typeof ev.getParent === "function" ? ev.getParent() : ev.parent;
-	if (parent && !ev.player && parent.player === owner && !PUBLIC_SHARED_EVENTS.has(parent.name)) {
-		return true;
+	if (ev.player) return ev.player === owner;
+	// 某些嵌套子事件（如 chooseCardButton / chooseControl / contentBefore）未显式填 player，向上追溯最近携带 player 的父事件
+	let pCur = typeof ev.getParent === "function" ? ev.getParent() : ev.parent;
+	let pDepth = 0;
+	while (pCur && pDepth < 6) {
+		if (PUBLIC_SHARED_EVENTS.has(pCur.name)) return false;
+		if (pCur.player) return pCur.player === owner;
+		pCur = typeof pCur.getParent === "function" ? pCur.getParent() : pCur.parent;
+		pDepth++;
 	}
 	return false;
 }
@@ -513,8 +557,8 @@ function isPlayerPrivatePileContext() {
 /** 为防止公共牌堆与公共弃牌堆双空触发原生 game.over("平局")，提前检查并安全兜底 */
 function ensurePublicPileHasCards(need = 1) {
 	if (!ui.cardPile || !ui.discardPile) return;
-	// 洗公共牌堆前先确保玩家私人牌绝不混在公共弃牌堆或公共牌堆里
-	reclaimPrivateDiscards();
+	// 洗公共牌堆前先确保玩家私人牌（含 eternal_* 标记牌）绝不混在公共弃牌堆或公共牌堆里
+	reclaimPrivateDiscards({ includeEternal: true });
 	reclaimPrivateFromCardPile("bottom");
 	const totalAvail = ui.cardPile.childNodes.length + ui.discardPile.childNodes.length;
 	if (totalAvail >= need) return;
@@ -586,18 +630,109 @@ function compileCardPattern(pattern) {
 	return null;
 }
 
+/** 为 ui.cardPile / ui.discardPile 挂载可逆 DOM 直写拦截，兼容直接调用 insertBefore / appendChild 的旧式技能与 phaseDraw.attachDraw */
+function ensurePileDomMethodPatches() {
+	if (!patchesInstalled) return;
+	if (ui.cardPile && ui.cardPile !== origEngine.cardPileEl) {
+		if (origEngine.cardPileEl) {
+			if (origEngine.cardPileInsertBefore) origEngine.cardPileEl.insertBefore = origEngine.cardPileInsertBefore;
+			if (origEngine.cardPileAppendChild) origEngine.cardPileEl.appendChild = origEngine.cardPileAppendChild;
+			if (origEngine.cardPileRemoveChild) origEngine.cardPileEl.removeChild = origEngine.cardPileRemoveChild;
+		}
+		const pileEl = ui.cardPile;
+		const origInsertBefore = pileEl.insertBefore;
+		const origAppendChild = pileEl.appendChild;
+		const origRemoveChild = pileEl.removeChild;
+		origEngine.cardPileEl = pileEl;
+		origEngine.cardPileInsertBefore = origInsertBefore;
+		origEngine.cardPileAppendChild = origAppendChild;
+		origEngine.cardPileRemoveChild = origRemoveChild;
+
+		const wrappedInsertBefore = function fhCardPileInsertBefore(node, refNode) {
+			if (isFenghuoPrivateActive() && node && node._fhPrivateOwner) {
+				const st = _status.fhPrivate;
+				let placement = { position: "top", index: null };
+				if (!refNode) {
+					placement = { position: "bottom", index: null };
+				} else if (st?.pile?.includes(refNode)) {
+					placement = { position: "bottom", index: st.pile.indexOf(refNode) };
+				} else if (refNode === this.firstChild) {
+					placement = { position: "top", index: null };
+				} else if (this.childNodes?.length > 0) {
+					const pubNodes = Array.from(this.childNodes);
+					const idx = pubNodes.indexOf(refNode);
+					if (idx === 0) {
+						placement = { position: "top", index: null };
+					} else if (idx > 0) {
+						const ratio = idx / pubNodes.length;
+						placement = { position: "bottom", index: Math.round(ratio * (st?.pile?.length || 0)) };
+					}
+				}
+				putCardsToPrivatePile([node], placement);
+				if (typeof game.updateRoundNumber === "function") game.updateRoundNumber();
+				return node;
+			}
+			return origInsertBefore.call(this, node, refNode);
+		};
+		wrappedInsertBefore._fhPileWrapped = true;
+		pileEl.insertBefore = wrappedInsertBefore;
+
+		const wrappedAppendChild = function fhCardPileAppendChild(node) {
+			if (isFenghuoPrivateActive() && node && node._fhPrivateOwner) {
+				putCardsToPrivatePile([node], { position: "bottom", index: null });
+				if (typeof game.updateRoundNumber === "function") game.updateRoundNumber();
+				return node;
+			}
+			return origAppendChild.call(this, node);
+		};
+		wrappedAppendChild._fhPileWrapped = true;
+		pileEl.appendChild = wrappedAppendChild;
+
+		const wrappedRemoveChild = function fhCardPileRemoveChild(node) {
+			if (isFenghuoPrivateActive() && node && node._fhPrivateOwner && node.parentNode !== this) {
+				detachPrivateCards([node]);
+				return node;
+			}
+			return origRemoveChild.call(this, node);
+		};
+		wrappedRemoveChild._fhPileWrapped = true;
+		pileEl.removeChild = wrappedRemoveChild;
+	}
+
+	if (ui.discardPile && ui.discardPile !== origEngine.discardPileEl) {
+		if (origEngine.discardPileEl && origEngine.discardPileRemoveChild) {
+			origEngine.discardPileEl.removeChild = origEngine.discardPileRemoveChild;
+		}
+		const discEl = ui.discardPile;
+		const origDiscRemoveChild = discEl.removeChild;
+		origEngine.discardPileEl = discEl;
+		origEngine.discardPileRemoveChild = origDiscRemoveChild;
+		const wrappedDiscRemoveChild = function fhDiscardPileRemoveChild(node) {
+			if (isFenghuoPrivateActive() && node && node._fhPrivateOwner && node.parentNode !== this) {
+				detachPrivateCards([node]);
+				return node;
+			}
+			return origDiscRemoveChild.call(this, node);
+		};
+		wrappedDiscRemoveChild._fhPileWrapped = true;
+		discEl.removeChild = wrappedDiscRemoveChild;
+	}
+}
+
 /** 安装烽火连天战斗内牌堆/牌底/弃牌堆内存态兼容补丁（退出战斗自动 100% 还原） */
 export function applyPrivatePileEnginePatches() {
 	if (patchesInstalled) return;
 	patchesInstalled = true;
+	ensurePileDomMethodPatches();
 
 	// 1. 包装 get.cards（牌堆顶）
 	if (typeof get.cards === "function" && !get.cards._fhPileWrapped) {
-		origEngine.getCards = get.cards;
+		const origGetCards = get.cards;
+		origEngine.getCards = origGetCards;
 		const wrappedCards = function fhGetCards(num, putBack) {
 			if (isFenghuoPrivateActive() && isEndPhasePublicGuanxing(_status.event)) {
 				tagGuanxingPrompt(_status.event, "【公共牌堆·控下家】");
-				return safeCallPublicPull(origEngine.getCards, num, putBack);
+				return safeCallPublicPull(origGetCards, num, putBack);
 			}
 			if (isPlayerPrivatePileContext()) {
 				const want = typeof num === "number" ? num : 1;
@@ -611,9 +746,9 @@ export function applyPrivatePileEnginePatches() {
 				return pullFromPrivatePile(want, { bottom: false, putBack: Boolean(putBack), allowPublicFallback: true });
 			}
 			if (isFenghuoPrivateActive()) {
-				return safeCallPublicPull(origEngine.getCards, num, putBack);
+				return safeCallPublicPull(origGetCards, num, putBack);
 			}
-			return origEngine.getCards.call(this, num, putBack);
+			return origGetCards.call(this, num, putBack);
 		};
 		wrappedCards._fhPileWrapped = true;
 		get.cards = wrappedCards;
@@ -621,14 +756,15 @@ export function applyPrivatePileEnginePatches() {
 
 	// 2. 包装 get.bottomCards（牌堆底）
 	if (typeof get.bottomCards === "function" && !get.bottomCards._fhPileWrapped) {
-		origEngine.getBottomCards = get.bottomCards;
+		const origGetBottomCards = get.bottomCards;
+		origEngine.getBottomCards = origGetBottomCards;
 		const wrappedBottomCards = function fhGetBottomCards(num, putBack) {
 			if (isPlayerPrivatePileContext()) {
 				const want = typeof num === "number" ? num : 1;
 				return pullFromPrivatePile(want, { bottom: true, putBack: Boolean(putBack), allowPublicFallback: true });
 			}
 			if (isFenghuoPrivateActive()) {
-				const res = safeCallPublicPull(origEngine.getBottomCards, num, putBack);
+				const res = safeCallPublicPull(origGetBottomCards, num, putBack);
 				// 记录非玩家角色直接调用 get.bottomCards 取走的牌，供【虎痴】等牌堆底监听技识别
 				if (!putBack && Array.isArray(res) && res.length) {
 					const actor = _status.event?.player;
@@ -641,7 +777,7 @@ export function applyPrivatePileEnginePatches() {
 				}
 				return res;
 			}
-			return origEngine.getBottomCards.call(this, num, putBack);
+			return origGetBottomCards.call(this, num, putBack);
 		};
 		wrappedBottomCards._fhPileWrapped = true;
 		get.bottomCards = wrappedBottomCards;
@@ -649,7 +785,8 @@ export function applyPrivatePileEnginePatches() {
 
 	// 3. 包装 get.cardPile（同时覆盖 get.cardPile2 与 get.discardPile）
 	if (typeof get.cardPile === "function" && !get.cardPile._fhPileWrapped) {
-		origEngine.getCardPile = get.cardPile;
+		const origGetCardPile = get.cardPile;
+		origEngine.getCardPile = origGetCardPile;
 		const wrappedCardPile = function fhGetCardPile(pattern, position, start = "top") {
 			if (isFenghuoPrivateActive() && isPlayerPrivatePileContext()) {
 				const matcher = compileCardPattern(pattern);
@@ -658,13 +795,13 @@ export function applyPrivatePileEnginePatches() {
 						// 玩家检索弃牌堆：先查私人弃牌堆，再查公共弃牌堆
 						const privDisc = findPrivateDiscardCards(matcher, { start, limit: 1 });
 						if (privDisc.length) return privDisc[0];
-						return origEngine.getCardPile.call(this, pattern, position, start);
+						return origGetCardPile.call(this, pattern, position, start);
 					}
 					if (position === "cardPile") {
 						// 玩家检索牌堆：优先查私人牌堆，不足时回退公共牌堆
 						const priv = findPrivatePileCards(matcher, { start, limit: 1, remove: false });
 						if (priv.length) return priv[0];
-						return origEngine.getCardPile.call(this, pattern, position, start);
+						return origGetCardPile.call(this, pattern, position, start);
 					}
 					if (!position || position === true || position === "field") {
 						if (start === "bottom") {
@@ -681,7 +818,7 @@ export function applyPrivatePileEnginePatches() {
 					}
 				}
 			}
-			return origEngine.getCardPile.call(this, pattern, position, start);
+			return origGetCardPile.call(this, pattern, position, start);
 		};
 		wrappedCardPile._fhPileWrapped = true;
 		get.cardPile = wrappedCardPile;
@@ -689,10 +826,11 @@ export function applyPrivatePileEnginePatches() {
 
 	// 4. 包装 game.$cardsGotoPile：拦截私人牌，精准放回私人牌堆顶/底/指定位置，严防进入公共牌堆
 	if (typeof game.$cardsGotoPile === "function" && !game.$cardsGotoPile._fhPileWrapped) {
-		origEngine.cardsGotoPileDom = game.$cardsGotoPile;
+		const origGotoPileDom = game.$cardsGotoPile;
+		origEngine.cardsGotoPileDom = origGotoPileDom;
 		const wrappedGotoPile = function fhCardsGotoPileDom(event) {
 			if (!isFenghuoPrivateActive() || !Array.isArray(event?.cards) || !event.cards.length) {
-				return origEngine.cardsGotoPileDom.call(this, event);
+				return origGotoPileDom.call(this, event);
 			}
 			const privCards = [];
 			const pubCards = [];
@@ -714,7 +852,7 @@ export function applyPrivatePileEnginePatches() {
 				const saved = event.cards;
 				event.cards = pubCards;
 				try {
-					origEngine.cardsGotoPileDom.call(this, event);
+					origGotoPileDom.call(this, event);
 				} finally {
 					event.cards = saved;
 				}
@@ -726,27 +864,46 @@ export function applyPrivatePileEnginePatches() {
 		game.$cardsGotoPile = wrappedGotoPile;
 	}
 
-	// 5. 包装 game.washCard：洗公共牌堆前先回收残留私人牌，确保公共洗牌 100% 纯净
+	// 5. 包装 game.washCard：洗公共牌堆前先回收残留私人牌（含 eternal_* 标记牌），确保公共洗牌 100% 纯净
 	if (typeof game.washCard === "function" && !game.washCard._fhPileWrapped) {
-		origEngine.washCard = game.washCard;
+		const origWashCard = game.washCard;
+		origEngine.washCard = origWashCard;
 		const wrappedWashCard = function fhWashCard() {
 			if (isFenghuoPrivateActive()) {
-				reclaimPrivateDiscards();
+				reclaimPrivateDiscards({ includeEternal: true });
 				reclaimPrivateFromCardPile("bottom");
 			}
-			return origEngine.washCard.call(this);
+			return origWashCard.call(this);
 		};
 		wrappedWashCard._fhPileWrapped = true;
 		game.washCard = wrappedWashCard;
 	}
 
+	// 5b. 包装 get.position：让静置在 ui.special 内的私人弃牌堆/私人牌堆卡牌对 get.position(card[, true]) 精确映射为 "d" / "c"，
+	//     完整兼容全武将库 180+ 处 `get.position(card, true) === "d"` 弃牌回收技、card.isInPile() 与拼点中断延迟清理
+	if (typeof get.position === "function" && !get.position._fhPileWrapped) {
+		const origGetPosition = get.position;
+		origEngine.getPosition = origGetPosition;
+		const wrappedPosition = function fhGetPosition(card, ordering) {
+			const pos = origGetPosition.call(this, card, ordering);
+			if (pos === "s" && isFenghuoPrivateActive() && card && card._fhPrivateOwner) {
+				if (isCardInPrivateDiscard(card)) return "d";
+				if (isCardInPrivatePile(card)) return "c";
+			}
+			return pos;
+		};
+		wrappedPosition._fhPileWrapped = true;
+		get.position = wrappedPosition;
+	}
+
 	// 6. 包装 Array.prototype.filterInD / someInD / everyInD：让私人弃牌堆中的有效牌被引擎识别为处于弃牌堆 "d"
 	if (typeof Array.prototype.filterInD === "function" && !Array.prototype.filterInD._fhPileWrapped) {
-		origEngine.filterInD = Array.prototype.filterInD;
+		const origFilterInD = Array.prototype.filterInD;
+		origEngine.filterInD = origFilterInD;
 		const wrappedFilterInD = function fhFilterInD(pos = "o") {
 			if (typeof pos !== "string") pos = "o";
 			if (!isFenghuoPrivateActive() || !pos.includes("d")) {
-				return origEngine.filterInD.call(this, pos);
+				return origFilterInD.call(this, pos);
 			}
 			return this.filter(card => pos.includes(get.position(card, true)) || isCardInPrivateDiscard(card));
 		};
@@ -759,11 +916,12 @@ export function applyPrivatePileEnginePatches() {
 		});
 	}
 	if (typeof Array.prototype.someInD === "function" && !Array.prototype.someInD._fhPileWrapped) {
-		origEngine.someInD = Array.prototype.someInD;
+		const origSomeInD = Array.prototype.someInD;
+		origEngine.someInD = origSomeInD;
 		const wrappedSomeInD = function fhSomeInD(pos = "o") {
 			if (typeof pos !== "string") pos = "o";
 			if (!isFenghuoPrivateActive() || !pos.includes("d")) {
-				return origEngine.someInD.call(this, pos);
+				return origSomeInD.call(this, pos);
 			}
 			return this.some(card => pos.includes(get.position(card, true)) || isCardInPrivateDiscard(card));
 		};
@@ -776,11 +934,12 @@ export function applyPrivatePileEnginePatches() {
 		});
 	}
 	if (typeof Array.prototype.everyInD === "function" && !Array.prototype.everyInD._fhPileWrapped) {
-		origEngine.everyInD = Array.prototype.everyInD;
+		const origEveryInD = Array.prototype.everyInD;
+		origEngine.everyInD = origEveryInD;
 		const wrappedEveryInD = function fhEveryInD(pos = "o") {
 			if (typeof pos !== "string") pos = "o";
 			if (!isFenghuoPrivateActive() || !pos.includes("d")) {
-				return origEngine.everyInD.call(this, pos);
+				return origEveryInD.call(this, pos);
 			}
 			return this.every(card => pos.includes(get.position(card, true)) || isCardInPrivateDiscard(card));
 		};
@@ -793,18 +952,32 @@ export function applyPrivatePileEnginePatches() {
 		});
 	}
 
-	// 7. 兼容 OL 谋诸葛亮【知天】（原版直接硬读 ui.cardPile.childNodes，改为主将优先检视私人牌堆顶，双空时兜底公共牌堆顶）
+	// 7. 兼容 OL 谋诸葛亮【知天】与晋司马懿【鹰视】（原版直接硬读 ui.cardPile.childNodes，改为主将优先检视私人牌堆顶，双空时兜底公共牌堆顶）
 	if (typeof lib?.skill?.olsbzhitian?.getCards === "function" && !lib.skill.olsbzhitian.getCards._fhPileWrapped) {
-		origEngine.olsbzhitianGetCards = lib.skill.olsbzhitian.getCards;
+		const origZhitianGetCards = lib.skill.olsbzhitian.getCards;
+		origEngine.olsbzhitianGetCards = origZhitianGetCards;
 		const wrappedZhitianGetCards = function fhOlsbzhitianGetCards(player) {
 			if (isFenghuoPrivateActive() && !game.online && player === _status.fhPrivate?.owner) {
 				const num = Math.max(1, 7 - (typeof player?.countMark === "function" ? player.countMark("olsbzhitian") : 0));
 				return pullFromPrivatePile(num, { bottom: false, putBack: true, allowPublicFallback: true });
 			}
-			return origEngine.olsbzhitianGetCards.call(this, player);
+			return origZhitianGetCards.call(this, player);
 		};
 		wrappedZhitianGetCards._fhPileWrapped = true;
 		lib.skill.olsbzhitian.getCards = wrappedZhitianGetCards;
+	}
+	if (typeof lib?.skill?.smyyingshi?.getCards === "function" && !lib.skill.smyyingshi.getCards._fhPileWrapped) {
+		const origYingshiGetCards = lib.skill.smyyingshi.getCards;
+		origEngine.smyyingshiGetCards = origYingshiGetCards;
+		const wrappedYingshiGetCards = function fhSmyyingshiGetCards(player) {
+			if (isFenghuoPrivateActive() && !game.online && player === _status.fhPrivate?.owner) {
+				const num = Math.max(0, Number(player?.maxHp) || 0);
+				return num > 0 ? pullFromPrivatePile(num, { bottom: false, putBack: true, allowPublicFallback: true }) : [];
+			}
+			return origYingshiGetCards.call(this, player);
+		};
+		wrappedYingshiGetCards._fhPileWrapped = true;
+		lib.skill.smyyingshi.getCards = wrappedYingshiGetCards;
 	}
 }
 
@@ -823,6 +996,10 @@ export function restorePrivatePileEnginePatches() {
 	if (origEngine.getCardPile) {
 		get.cardPile = origEngine.getCardPile;
 		origEngine.getCardPile = null;
+	}
+	if (origEngine.getPosition) {
+		get.position = origEngine.getPosition;
+		origEngine.getPosition = null;
 	}
 	if (origEngine.cardsGotoPileDom) {
 		game.$cardsGotoPile = origEngine.cardsGotoPileDom;
@@ -865,6 +1042,26 @@ export function restorePrivatePileEnginePatches() {
 		}
 		origEngine.olsbzhitianGetCards = null;
 	}
+	if (origEngine.smyyingshiGetCards) {
+		if (lib?.skill?.smyyingshi) {
+			lib.skill.smyyingshi.getCards = origEngine.smyyingshiGetCards;
+		}
+		origEngine.smyyingshiGetCards = null;
+	}
+	if (origEngine.cardPileEl) {
+		if (origEngine.cardPileInsertBefore) origEngine.cardPileEl.insertBefore = origEngine.cardPileInsertBefore;
+		if (origEngine.cardPileAppendChild) origEngine.cardPileEl.appendChild = origEngine.cardPileAppendChild;
+		if (origEngine.cardPileRemoveChild) origEngine.cardPileEl.removeChild = origEngine.cardPileRemoveChild;
+		origEngine.cardPileEl = null;
+		origEngine.cardPileInsertBefore = null;
+		origEngine.cardPileAppendChild = null;
+		origEngine.cardPileRemoveChild = null;
+	}
+	if (origEngine.discardPileEl) {
+		if (origEngine.discardPileRemoveChild) origEngine.discardPileEl.removeChild = origEngine.discardPileRemoveChild;
+		origEngine.discardPileEl = null;
+		origEngine.discardPileRemoveChild = null;
+	}
 }
 
 /** 「烽火」场景技能定义（全 Async Content，分离摸牌路由、低优先级弃牌回收与实时引用同步） */
@@ -899,11 +1096,34 @@ export const privatePileSkills = {
 		},
 		async content(_event, trigger) {
 			const fromBottom = Boolean(trigger.bottom);
-			trigger.otherGetCards = num => pullFromPrivatePile(num, { bottom: fromBottom });
+			const parent = typeof trigger.getParent === "function" ? trigger.getParent() : trigger.parent;
+			const pendingPublicAttach =
+				parent?.name === "phaseDraw" && Array.isArray(parent.attachDraw)
+					? parent.attachDraw.filter(c => c && !c._fhPrivateOwner && c.parentNode === ui.cardPile)
+					: [];
+			trigger.otherGetCards = num => {
+				const out = [];
+				while (out.length < num && pendingPublicAttach.length > 0) {
+					const c = pendingPublicAttach.shift();
+					if (c && c.parentNode === ui.cardPile) {
+						c.remove();
+						c.original = "c";
+						out.push(c);
+					}
+				}
+				const remain = num - out.length;
+				if (remain > 0) {
+					out.push(...pullFromPrivatePile(remain, { bottom: fromBottom }));
+				}
+				if (out.length && typeof game.updateRoundNumber === "function") {
+					game.updateRoundNumber();
+				}
+				return out;
+			};
 		},
 		group: ["fh_private_pile_sync", "fh_private_pile_reclaim"],
 		subSkill: {
-			// 实时同步：一旦私人牌被 gain / equip / addJudge / expansion / ordering 移出私人区，立即清除数组引用防幽灵牌；
+			// 实时同步：一旦私人牌被 gain / equip / addJudge / expansion / ordering / special(如仁库) 移出私人区，立即清除数组引用防幽灵牌；
 			// 若被 lose 放进公共牌堆 ui.cardPile，立即精准归回私人牌堆对应位置（顶/底）防被敌人摸走。
 			sync: {
 				charlotte: true,
@@ -913,14 +1133,19 @@ export const privatePileSkills = {
 				popup: false,
 				priority: 95,
 				trigger: {
-					global: ["gainAfter", "equipAfter", "addJudgeAfter", "addToExpansionAfter", "cardsGotoOrderingAfter", "loseAfter"],
+					global: ["gainAfter", "equipAfter", "addJudgeAfter", "addToExpansionAfter", "cardsGotoOrderingAfter", "cardsGotoSpecialAfter", "loseAfter"],
 				},
 				filter(event, player, name) {
 					const st = _status.fhPrivate;
 					if (!st || st.owner !== player) return false;
 					if (name === "loseAfter") {
-						if (event.position !== ui.cardPile) return false;
-						return Boolean(event.cards?.some(c => c && c._fhPrivateOwner));
+						if (event.position === ui.cardPile) {
+							return Boolean(event.cards?.some(c => c && c._fhPrivateOwner));
+						}
+						if (event.position === ui.special) {
+							return Boolean(event.cards?.some(c => c && c._fhPrivateOwner && (st.pile.includes(c) || st.discard.includes(c))));
+						}
+						return false;
 					}
 					const cards = event.cards || (event.card ? [event.card] : []);
 					return cards.some(c => c && c._fhPrivateOwner && (st.pile.includes(c) || st.discard.includes(c)));

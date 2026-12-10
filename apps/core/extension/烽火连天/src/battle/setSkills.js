@@ -31,9 +31,10 @@ export function applyTempSeal(target, duration = "phaseAfter") {
 function getLearnableSkills(target, learner) {
 	return target.getSkills(null, false, false).filter(sk => {
 		if (!sk || learner.hasSkill(sk)) return false;
-		if (sk.startsWith("fh_private") || sk.startsWith("fh_bingjin") || sk === "fh_sealed_skills" || sk === "fh_perm_sealed") return false;
+		if (sk.startsWith("fh_private") || sk.startsWith("fh_bingjin") || sk === "fh_sealed_skills" || sk === "fh_perm_sealed" || sk === "fh_sp_fengyin") return false;
 		const info = lib.skill[sk];
-		if (!info || info.charlotte || info.sub) return false;
+		if (!info || info.charlotte || info.superCharlotte || info.sub || info.hiddenSkill) return false;
+		if (info.zhuSkill && !learner.isZhu2?.()) return false;
 		return true;
 	});
 }
@@ -46,9 +47,9 @@ function pickRandomGlobalSkills(count, exclude = []) {
 	for (const id of getEligibleGeneralPool()) {
 		const sks = getCharInfo(id).skills;
 		for (const sk of sks) {
-			if (ex.has(sk) || seen.has(sk)) continue;
+			if (!sk || ex.has(sk) || seen.has(sk) || sk.startsWith("fh_")) continue;
 			const info = lib.skill[sk];
-			if (!info || info.charlotte || info.sub || info.juexingji || info.dutySkill || info.zhuSkill) continue;
+			if (!info || info.charlotte || info.superCharlotte || info.sub || info.juexingji || info.dutySkill || info.zhuSkill || info.hiddenSkill || info.clanSkill || info.aiOnly) continue;
 			if (!lib.translate[sk]) continue;
 			seen.add(sk);
 			pool.push(sk);
@@ -609,7 +610,8 @@ export const setSkills = {
 		forced: true,
 		trigger: { global: "gameStart" },
 		async content(event, trigger, player) {
-			const enemies = game.filterPlayer(p => p !== player);
+			const opposing = game.filterPlayer(p => p !== player && p.side !== player.side);
+			const enemies = opposing.length ? opposing : game.filterPlayer(p => p !== player);
 			const target = pickOne(enemies);
 			if (!target) return;
 			const oldSkills = target.getSkills(null, false, false).filter(sk => !lib.skill[sk]?.superCharlotte && !sk.startsWith("fh_boss_"));

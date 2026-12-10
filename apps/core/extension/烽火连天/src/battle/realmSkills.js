@@ -7,6 +7,17 @@ import { pickLeastValuableCard, pickSmartDiscardCard, pickSmartEnemyTarget } fro
 
 const TYPE_LABEL = { basic: "本", trick: "囊", equip: "备" };
 
+/** 解析技能持有者的首要敌对目标（敌将持有时锁定主将，我方通过【学习套】习得或【军令状】劝降后自动锁定敌方） */
+function resolvePrimaryOpponent(player, extraFilter = null) {
+	const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+	if (hero && hero !== player && hero.side !== player?.side && hero.isAlive() && (!extraFilter || extraFilter(hero))) {
+		return hero;
+	}
+	const candidates = game.filterPlayer(p => p !== player && p.side !== player?.side && p.isAlive() && (!extraFilter || extraFilter(p)));
+	if (!candidates.length) return null;
+	return pickSmartEnemyTarget(player, candidates) || candidates[0];
+}
+
 export const realmSkills = {
 	// ======================== 境域环境总览（仅挂于敌将，展示当前境域词缀与场景规则） ========================
 	fh_realm_env: {
@@ -210,30 +221,39 @@ export const realmSkills = {
 		forced: true,
 		silent: true,
 		direct: true,
-		// 严格还原 BWIKI：主将出牌阶段获得牌后手牌超过 10 张，或本回合对张让造成伤害超过 5 点，不能再用牌指定目标
+		// 严格还原 BWIKI：敌对角色出牌阶段获得牌后手牌超过 10 张，或本回合对持有者造成伤害超过 5 点，不能再用牌指定目标（兼容【学习套】反向偷技）
 		trigger: { global: ["damageEnd", "gainAfter", "phaseAfter"] },
 		filter(event, player, name) {
 			if (name === "phaseAfter") return (player.storage.fh_zr_dmg || 0) > 0;
-			if (_status.currentPhase !== game.me || !game.me?.isAlive()) return false;
+			const cur = _status.currentPhase;
+			if (!cur || !cur.isAlive() || cur === player || cur.side === player.side) return false;
+			if (player.side === false) {
+				const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+				if (hero && cur !== hero) return false;
+			}
 			if (name === "gainAfter") {
-				return event.player === game.me && !game.me.hasSkill("fh_zr_lock") && Boolean(event.getParent?.("phaseUse")) && game.me.countCards("h") > 10;
+				return event.player === cur && !cur.hasSkill("fh_zr_lock") && Boolean(event.getParent?.("phaseUse")) && cur.countCards("h") > 10;
 			}
 			return event.num > 0 && event.player === player;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseAfter") {
 				player.storage.fh_zr_dmg = 0;
-			} else if (event.triggername === "gainAfter") {
-				if (game.me?.isAlive() && game.me.countCards("h") > 10 && !game.me.hasSkill("fh_zr_lock")) {
-					player.logSkill("fh_boss_zhangrang_limit", game.me);
-					game.me.addTempSkill("fh_zr_lock", "phaseAfter");
+				return;
+			}
+			const cur = _status.currentPhase;
+			if (!cur?.isAlive() || cur.side === player.side) return;
+			if (event.triggername === "gainAfter") {
+				if (cur.countCards("h") > 10 && !cur.hasSkill("fh_zr_lock")) {
+					player.logSkill("fh_boss_zhangrang_limit", cur);
+					cur.addTempSkill("fh_zr_lock", "phaseAfter");
 					game.log(player, "触发【张让威权】，出牌阶段手牌超过 10 张，本回合不能再用牌！");
 				}
 			} else {
 				player.storage.fh_zr_dmg = (player.storage.fh_zr_dmg || 0) + trigger.num;
-				if (player.storage.fh_zr_dmg > 5 && game.me?.isAlive() && !game.me.hasSkill("fh_zr_lock")) {
-					player.logSkill("fh_boss_zhangrang_limit", game.me);
-					game.me.addTempSkill("fh_zr_lock", "phaseAfter");
+				if (player.storage.fh_zr_dmg > 5 && !cur.hasSkill("fh_zr_lock")) {
+					player.logSkill("fh_boss_zhangrang_limit", cur);
+					cur.addTempSkill("fh_zr_lock", "phaseAfter");
 					game.log(player, "触发【张让威权】，本回合伤害超限，限制用牌！");
 				}
 			}
@@ -519,14 +539,17 @@ export const realmSkills = {
 		trigger: { player: "phaseJieshuBegin", source: "damageBegin2" },
 		filter(event, player, name) {
 			if (name === "damageBegin2") return event.num > 0 && _status.currentPhase === player && Boolean(event.getParent?.("phaseUse"));
-			return Boolean(game.me?.isAlive());
+			return Boolean(resolvePrimaryOpponent(player));
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "damageBegin2") {
 				trigger.num++;
-			} else if (game.me?.isAlive()) {
-				const cardName = Math.random() < 0.5 ? "nanman" : "wanjian";
-				await player.useCard({ card: { name: cardName, isCard: true }, targets: [game.me] });
+			} else {
+				const opp = resolvePrimaryOpponent(player);
+				if (opp) {
+					const cardName = Math.random() < 0.5 ? "nanman" : "wanjian";
+					await player.useCard({ card: { name: cardName, isCard: true }, targets: [opp] });
+				}
 			}
 		},
 	},
@@ -535,14 +558,17 @@ export const realmSkills = {
 		trigger: { player: ["phaseZhunbeiBegin", "phaseJieshuBegin"], source: "damageBegin2" },
 		filter(event, player, name) {
 			if (name === "damageBegin2") return event.num > 0 && _status.currentPhase === player && Boolean(event.getParent?.("phaseUse"));
-			return Boolean(game.me?.isAlive());
+			return Boolean(resolvePrimaryOpponent(player));
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "damageBegin2") {
 				trigger.num++;
-			} else if (game.me?.isAlive()) {
-				const cardName = event.triggername === "phaseZhunbeiBegin" ? "wanjian" : "nanman";
-				await player.useCard({ card: { name: cardName, isCard: true }, targets: [game.me] });
+			} else {
+				const opp = resolvePrimaryOpponent(player);
+				if (opp) {
+					const cardName = event.triggername === "phaseZhunbeiBegin" ? "wanjian" : "nanman";
+					await player.useCard({ card: { name: cardName, isCard: true }, targets: [opp] });
+				}
 			}
 		},
 	},
@@ -551,14 +577,17 @@ export const realmSkills = {
 		trigger: { player: ["phaseZhunbeiBegin", "phaseJieshuBegin"], source: "damageBegin2" },
 		filter(event, player, name) {
 			if (name === "damageBegin2") return event.num > 0 && _status.currentPhase === player && Boolean(event.getParent?.("phaseUse"));
-			return Boolean(game.me?.isAlive());
+			return Boolean(resolvePrimaryOpponent(player));
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "damageBegin2") {
 				trigger.num++;
-			} else if (game.me?.isAlive()) {
-				const cardName = event.triggername === "phaseZhunbeiBegin" ? "nanman" : "wanjian";
-				await player.useCard({ card: { name: cardName, isCard: true }, targets: [game.me] });
+			} else {
+				const opp = resolvePrimaryOpponent(player);
+				if (opp) {
+					const cardName = event.triggername === "phaseZhunbeiBegin" ? "nanman" : "wanjian";
+					await player.useCard({ card: { name: cardName, isCard: true }, targets: [opp] });
+				}
 			}
 		},
 	},
@@ -1143,20 +1172,22 @@ export const realmSkills = {
 	fh_boss_luanwu_sk: {
 		forced: true,
 		trigger: { player: "phaseZhunbeiBegin" },
-		filter: () => game.me?.isAlive(),
+		filter: (_e, player) => Boolean(resolvePrimaryOpponent(player)),
 		async content(_e, _t, player) {
-			const res = await game.me
+			const opp = resolvePrimaryOpponent(player);
+			if (!opp) return;
+			const res = await opp
 				.chooseCard({
 					position: "h",
 					filterCard: c => c.name === "sha",
-					prompt: "【乱武】弃置 1 张【杀】令贾诩失 1 体力，否则你失 1 体力",
+					prompt: `【乱武】弃置 1 张【杀】令 ${get.translation(player)} 失 1 体力，否则你失 1 体力`,
 				})
 				.forResult();
 			if (res?.bool && res.cards?.length) {
-				await game.me.discard({ cards: res.cards });
+				await opp.discard({ cards: res.cards });
 				await player.loseHp(1);
 			} else {
-				await game.me.loseHp(1);
+				await opp.loseHp(1);
 			}
 		},
 	},
@@ -1508,15 +1539,16 @@ export const realmSkills = {
 		trigger: { source: "damageBegin2", player: "phaseJieshuBegin" },
 		filter(event, player, name) {
 			if (name === "damageBegin2") return event.num > 0 && hasDamageNature(event, "fire");
-			return Boolean(game.me?.isAlive() && game.me.countCards("h") > 0 && player.countCards("h", c => get.color(c) === "red") > 0 && lib.card?.huogong);
+			return Boolean(resolvePrimaryOpponent(player, p => p.countCards("h") > 0) && player.countCards("h", c => get.color(c) === "red") > 0 && lib.card?.huogong);
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "damageBegin2") {
 				trigger.num++;
 			} else {
 				const red = player.getCards("h", c => get.color(c) === "red")[0];
-				if (red && game.me?.isAlive()) {
-					await player.useCard({ card: { name: "huogong" }, cards: [red], targets: [game.me] });
+				const opp = resolvePrimaryOpponent(player, p => p.countCards("h") > 0);
+				if (red && opp) {
+					await player.useCard({ card: { name: "huogong" }, cards: [red], targets: [opp] });
 				}
 			}
 		},
@@ -1533,16 +1565,26 @@ export const realmSkills = {
 			if (player.isAlive()) await player.draw(1);
 		},
 	},
-	// 奇人境 · 于吉（经典魔改）：摸牌阶段放弃摸牌，改为与主将交换全部手牌
+	// 奇人境 · 于吉（经典魔改）：摸牌阶段放弃摸牌，改为与敌对核心角色交换全部手牌
 	fh_npc_yuji_swap: {
 		forced: true,
 		trigger: { player: "phaseDrawBefore" },
-		filter: (_e, p) => Boolean(game.me?.isAlive() && game.me !== p && (p.countCards("h") > 0 || game.me.countCards("h") > 0)),
+		filter: (_e, p) => Boolean(resolvePrimaryOpponent(p, t => p.countCards("h") > 0 || t.countCards("h") > 0)),
 		async content(_e, trigger, player) {
+			const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+			let opp = null;
+			if (hero && hero !== player && hero.side !== player.side && hero.isAlive() && (player.countCards("h") > 0 || hero.countCards("h") > 0)) {
+				opp = hero;
+			} else {
+				const enemies = game.filterPlayer(p => p !== player && p.side !== player.side && p.isAlive() && (player.countCards("h") > 0 || p.countCards("h") > 0));
+				enemies.sort((a, b) => b.countCards("h") - a.countCards("h"));
+				opp = enemies[0] || null;
+			}
+			if (!opp) return;
 			trigger.cancel();
-			if (typeof player.swapHandcards === "function" && game.me?.isAlive()) {
-				game.log(player, "触发【易魂】，放弃摸牌并与", game.me, "交换全部手牌！");
-				await player.swapHandcards(game.me);
+			if (typeof player.swapHandcards === "function") {
+				game.log(player, "触发【易魂】，放弃摸牌并与", opp, "交换全部手牌！");
+				await player.swapHandcards(opp);
 			}
 		},
 	},

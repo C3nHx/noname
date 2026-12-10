@@ -3,7 +3,7 @@ import { lib, game, get, _status } from "noname";
 import { pickOne, randInt } from "../core/helpers.js";
 import { PUYUAN_POOL } from "../data/decks.js";
 import { hasDamageNature, reduceDamage } from "./damageUtils.js";
-import { pickLeastValuableCard, pickSmartDiscardCard } from "./enemyAi.js";
+import { pickLeastValuableCard, pickSmartDiscardCard, pickSmartEnemyTarget } from "./enemyAi.js";
 
 /** 宝物商人压箱底秘宝池（适配敌方 AI，避免引用我方私人牌堆造成异常） */
 export const MERCHANT_RELIC_SKILLS = ["fh_npc_relic_thunder", "fh_npc_relic_thorns", "fh_npc_relic_mirror", "fh_npc_relic_leech", "fh_npc_relic_haste"];
@@ -257,10 +257,11 @@ export const npcSkills = {
 	fh_npc_qihuo: {
 		forced: true,
 		trigger: { player: "phaseJieshuBegin" },
-		filter: (_e, p) => p.countCards("h") > p.hp && game.me?.isAlive() && p.storage.fh_npc_qh_round !== (game.roundNumber || 1),
+		filter: (_e, p) => p.countCards("h") > p.hp && game.hasPlayer(t => t !== p && t.side !== p.side && t.isAlive()) && p.storage.fh_npc_qh_round !== (game.roundNumber || 1),
 		async content(_e, _t, player) {
 			const hs = player.getCards("h");
-			const target = game.me;
+			const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+			const target = hero && hero !== player && hero.side !== player.side && hero.isAlive() ? hero : pickSmartEnemyTarget(player, game.filterPlayer(t => t !== player && t.side !== player.side && t.isAlive()));
 			if (!hs.length || !target?.isAlive()) return;
 			player.storage.fh_npc_qh_round = game.roundNumber || 1;
 			const cost = pickLeastValuableCard(player, "h") || pickOne(hs);
@@ -325,11 +326,14 @@ export const npcSkills = {
 	fh_npc_relic_thunder: {
 		forced: true,
 		trigger: { player: "phaseJieshuBegin" },
-		filter: (_e, p) => game.me?.isAlive() && p.storage.fh_relic_th_r !== (game.roundNumber || 1) && (game.roundNumber || 1) % 2 === 0,
+		filter: (_e, p) => game.hasPlayer(t => t !== p && t.side !== p.side && t.isAlive()) && p.storage.fh_relic_th_r !== (game.roundNumber || 1) && (game.roundNumber || 1) % 2 === 0,
 		async content(_e, _t, player) {
+			const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+			const target = hero && hero !== player && hero.side !== player.side && hero.isAlive() ? hero : pickSmartEnemyTarget(player, game.filterPlayer(t => t !== player && t.side !== player.side && t.isAlive()));
+			if (!target?.isAlive()) return;
 			player.storage.fh_relic_th_r = game.roundNumber || 1;
 			game.log(player, "祭出镇店秘宝【天雷符】，劈落 1 点雷电伤害！");
-			await game.me.damage({ num: 1, nature: "thunder", source: player });
+			await target.damage({ num: 1, nature: "thunder", source: player });
 		},
 	},
 	fh_npc_relic_thorns: {
@@ -426,7 +430,9 @@ export const npcSkills = {
 		filter(event, player, name) {
 			if (name === "phaseAfter") return Boolean(player.storage.fh_jy_used);
 			if (name === "damageBegin4") return !player.storage.fh_jy_used && event.num > 0;
-			return game.me?.isAlive() && player.countCards("h") < game.me.countCards("h");
+			const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+			const opp = hero && hero !== player && hero.side !== player.side && hero.isAlive() ? hero : pickSmartEnemyTarget(player, game.filterPlayer(t => t !== player && t.side !== player.side && t.isAlive()));
+			return Boolean(opp && player.countCards("h") < opp.countCards("h"));
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseAfter") {

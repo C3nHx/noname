@@ -1,3 +1,11 @@
+# C3nHx 1.11.7-c3nhx.20
+
+- 系统性修复「烽火连天」各武将技能机制兼容性与连战结算问题（烽火连天 `1.2.11`）：
+  - **神曹丕【刻名】与敌方技能监听修复**：排除 `fh_boss_*` / `fh_npc_*` / `fh_egg_*` / `fh_dep_*` 被自动改写 `silent: true`，使【刻名】等原版监听技可正常捕获敌方烽火技能摸牌与用牌结算；连战重置时将 `_status.characterlist` 还原为 `undefined` 并调用 `game.removeGlobalSkill` 彻底清理全局技能映射，修复第 2 战起随机武将池为空的问题。
+  - **私人牌堆 / 私人弃牌堆全链路兼容**：在战斗期内存态包装 `get.position`（对静置私人弃牌/牌堆牌返回 `"d"` / `"c"`，兼容 180+ 处弃牌回收技与 `card.isInPile()`），为 `ui.cardPile` / `ui.discardPile` 挂载可逆 DOM 直写拦截并接管 `phaseDraw.attachDraw`（兼容【督粮】【心战】【涯角】【权变】等直写牌堆顶技能），新增晋司马懿【鹰视】牌堆顶检视兼容、`eternal_*` 永久标记弃牌保护（如【七擒】）以及仁库（`_status.renku`）与 `lib.commonArea` 共享特殊区隔离。
+  - **全量主公技激活与阵营/休整/控敌胜负判定**：主将初始化前标记 `isZhu = true`，并在模式层补齐 `isZhu2()`、`hasZhuSkill(skill, player)`（同阵营友军可响应）与 `get.zhu()`，激活全部 110 个主公技；`checkFenghuoResult()` 新增存活休整/离场敌将（`includeOut = true`）与临时控敌（`_trueMe`）保护，防止误判胜负。
+  - **印牌池补全、跨战状态重置与劝降/偷技目标自适应**：在生成敌方精炼摸牌堆后调用 `supplementBattleInpileMetadata` 补全 `lib.inpile` 与 `lib.inpile_nature`（修复【奇策】【蛊惑】【滔乱】等 276 处印牌/视为技牌名缺失）；连战重置补齐清理 `player_when_*` 非枚举动态技能、`lib.onphase` / `lib.onround` / `lib.onwash`、仁库、`_status.cardtag` 及多项跨局 `_status` 字段；境域/商人敌方技能改为动态解析异阵营目标（兼容【军令状】劝降与【学习套】习得），并将全部引擎方法包装改为局部闭包引用以消除退战延迟回调竞态。
+
 # C3nHx 1.11.7-c3nhx.19
 
 - 修复「烽火连天」回合内获得技能后技能栏框体持续震荡变形的问题（烽火连天 `1.2.10`）：

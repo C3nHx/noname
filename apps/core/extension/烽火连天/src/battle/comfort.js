@@ -20,6 +20,8 @@ const TYPE_ORDER = { basic: 0, trick: 1, delay: 2, equip: 3 };
 const EQUIP_SUBTYPE_ORDER = { equip1: 0, equip2: 1, equip3: 2, equip4: 3, equip5: 4, equip6: 5 };
 const COMPACT_PREFIXES = ["fh_pas_", "fh_fb_", "fh_buf_", "fh_item_", "fh_set_", "fh_eq_", "fh_equip_"];
 const COMPACT_EXACT_IDS = new Set(["fh_bingjin", "fh_private_pile", "fh_equip_affixes", "fh_growth_attrs"]);
+/** 敌方与 AI 副将专属技能前缀：由 AI 托管且不会给玩家弹选技窗，严禁改写 silent 以免破坏【刻名】等原版技能监听 */
+const AUTO_TRIGGER_EXCLUDED_PREFIXES = ["fh_boss_", "fh_npc_", "fh_egg_", "fh_dep_"];
 
 /** 内存态配置快照（绝不调用 game.saveConfig 覆盖用户全局/十周年 UI 持久化配置） */
 const savedConfig = new Map();
@@ -77,9 +79,10 @@ export function isAutoTriggerPassiveSkillsEnabled() {
 	return lib?.config?.[`extension_${EXTENSION_NAME}_auto_trigger_passive_skills`] !== false;
 }
 
-/** 判断某技能是否属于可静默自动按优先级结算的无选择烽火触发技 */
+/** 判断某技能是否属于可静默自动按优先级结算的玩家侧无选择烽火触发技 */
 export function isAutoTriggerableFenghuoSkill(skillId, info = lib?.skill?.[skillId]) {
 	if (!skillId || typeof skillId !== "string" || !skillId.startsWith("fh_")) return false;
+	if (AUTO_TRIGGER_EXCLUDED_PREFIXES.some(prefix => skillId.startsWith(prefix))) return false;
 	if (!info || typeof info !== "object") return false;
 	if (!info.forced || !info.trigger) return false;
 	if (info.cost || info.enable || info.viewAs) return false;
@@ -868,7 +871,8 @@ export function sortPlayerHandcards(player = game?.me) {
 /** 安装/刷新引擎级轻量包装（全部幂等，且严格限定在 fenghuo 战斗态生效） */
 function installMethodWrappers() {
 	if (typeof game?.countChoose === "function" && !game.countChoose._fhWrapped) {
-		origMethods.countChoose = game.countChoose;
+		const origCountChoose = game.countChoose;
+		origMethods.countChoose = origCountChoose;
 		const wrapped = function fhCountChoose(...args) {
 			if (shouldSuppressCountdown()) {
 				// 必须保留 _status.imchoosing = true，否则手动托管按钮会失效
@@ -876,33 +880,35 @@ function installMethodWrappers() {
 				purgeCountdownUi();
 				return;
 			}
-			return origMethods.countChoose.apply(this, args);
+			return origCountChoose.apply(this, args);
 		};
 		wrapped._fhWrapped = true;
 		game.countChoose = wrapped;
 	}
 
 	if (typeof game?.countDown === "function" && !game.countDown._fhWrapped) {
-		origMethods.countDown = game.countDown;
+		const origCountDown = game.countDown;
+		origMethods.countDown = origCountDown;
 		const wrapped = function fhCountDown(...args) {
 			if (shouldSuppressCountdown()) {
 				purgeCountdownUi();
 				return;
 			}
-			return origMethods.countDown.apply(this, args);
+			return origCountDown.apply(this, args);
 		};
 		wrapped._fhWrapped = true;
 		game.countDown = wrapped;
 	}
 
 	if (typeof game?.Jindutiaoplayer === "function" && !game.Jindutiaoplayer._fhWrapped) {
-		origMethods.jindutiaoplayer = game.Jindutiaoplayer;
+		const origJindutiao = game.Jindutiaoplayer;
+		origMethods.jindutiaoplayer = origJindutiao;
 		const wrapped = function fhJindutiaoplayer(...args) {
 			if (shouldSuppressCountdown()) {
 				purgeCountdownUi();
 				return;
 			}
-			return origMethods.jindutiaoplayer.apply(this, args);
+			return origJindutiao.apply(this, args);
 		};
 		wrapped._fhWrapped = true;
 		game.Jindutiaoplayer = wrapped;
@@ -910,23 +916,27 @@ function installMethodWrappers() {
 
 	const playerProto = lib?.element?.player;
 	if (playerProto && typeof playerProto.showTimer === "function" && !playerProto.showTimer._fhWrapped) {
-		origMethods.showTimer = playerProto.showTimer;
+		const origShowTimer = playerProto.showTimer;
+		origMethods.showTimer = origShowTimer;
 		const wrapped = function fhShowTimer(...args) {
 			if (shouldSuppressCountdown()) {
 				return this;
 			}
-			return origMethods.showTimer.apply(this, args);
+			return origShowTimer.apply(this, args);
 		};
 		wrapped._fhWrapped = true;
 		playerProto.showTimer = wrapped;
 	}
 
 	if (typeof ui?.updatehl === "function" && !ui.updatehl._fhWrapped) {
-		origMethods.updatehl = ui.updatehl;
+		const origUpdatehl = ui.updatehl;
+		origMethods.updatehl = origUpdatehl;
 		const wrapped = function fhUpdatehl(...args) {
-			const res = origMethods.updatehl.apply(this, args);
-			applyVanillaHandDensityPostpass();
-			attachHorizontalWheelSupport();
+			const res = origUpdatehl.apply(this, args);
+			if (_status.fhComfortActive && isInFenghuoMode()) {
+				applyVanillaHandDensityPostpass();
+				attachHorizontalWheelSupport();
+			}
 			return res;
 		};
 		wrapped._fhWrapped = true;
@@ -934,9 +944,10 @@ function installMethodWrappers() {
 	}
 
 	if (typeof ui?.updatec === "function" && !ui.updatec._fhWrapped) {
-		origMethods.updatec = ui.updatec;
+		const origUpdatec = ui.updatec;
+		origMethods.updatec = origUpdatec;
 		const wrapped = function fhUpdatec(...args) {
-			const res = origMethods.updatec.apply(this, args);
+			const res = origUpdatec.apply(this, args);
 			if (_status.fhComfortActive && isInFenghuoMode()) {
 				updateSkillControlCrowding();
 			}
@@ -947,7 +958,8 @@ function installMethodWrappers() {
 	}
 
 	if (typeof ui?.updateSkillControl === "function" && !ui.updateSkillControl._fhWrapped) {
-		origMethods.updateSkillControl = ui.updateSkillControl;
+		const origUpdateSkillControl = ui.updateSkillControl;
+		origMethods.updateSkillControl = origUpdateSkillControl;
 		const wrapped = function fhUpdateSkillControl(player, ...rest) {
 			const active = Boolean(_status.fhComfortActive && isInFenghuoMode());
 			if (active && player === game?.me) {
@@ -956,7 +968,7 @@ function installMethodWrappers() {
 			// 十周年 UI 定时器每 1 秒可能带 clear=true 重建按钮，预先记录滚动位置防止回顶抖动
 			const prevScScroll = active && ui?.skillControl?.scrollTop > 0 ? ui.skillControl.scrollTop : 0;
 			const prevGscScroll = active && ui?.gskillControl?.scrollTop > 0 ? ui.gskillControl.scrollTop : 0;
-			const res = origMethods.updateSkillControl.apply(this, [player, ...rest]);
+			const res = origUpdateSkillControl.apply(this, [player, ...rest]);
 			if (active) {
 				updateSkillControlCrowding();
 				if (prevScScroll > 0 && ui?.skillControl) {
