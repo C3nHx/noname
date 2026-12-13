@@ -5,7 +5,7 @@ import { REALM_MAP } from "../data/realms.js";
 import { SPIRIT_MAP } from "../data/spirits.js";
 import { SPIRIT_EQUIP_MAP } from "../data/spiritEquips.js";
 import { DEPUTY_MAP } from "../data/deputy.js";
-import { getSetStatus, pickOne, resolveCharacterId, rollProb, sampleUnique } from "../core/helpers.js";
+import { getBattleHero, getSetStatus, pickOne, resolveCharacterId, rollProb, sampleUnique } from "../core/helpers.js";
 import { addLog, buildBattleReward, changeSilver, loseLife } from "../core/runState.js";
 import { recordRunEnd, recordStat } from "../core/achievements.js";
 import { buildSpiritSnapshot, calcAdaptiveEnemyBonus, calcGrowthPowerScore, getSpiritSkillText, isAdaptiveGrowthScaleEnabled } from "../core/spiritGrowth.js";
@@ -1893,7 +1893,7 @@ export async function launchBattle(run, battle, startEvent = null) {
 /** 胜负判定与战后状态落盘（兼容 swapControl 临时控敌 _trueMe 与敌将休整/离场 isOut 状态） */
 export function checkFenghuoResult() {
 	if (_status.fhBattleEnded) return;
-	const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+	const hero = getBattleHero();
 	const meAlive = Boolean(hero && hero.isAlive());
 	const enemyAlive = game.hasPlayer(p => p.side === false && p.isAlive(), true);
 	if (!meAlive) {

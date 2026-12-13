@@ -134,7 +134,9 @@ export const setSkills = {
 		trigger: { global: "gainAfter", source: "damageBegin2" },
 		filter(event, player, name) {
 			if (name === "gainAfter") {
-				return event.player !== player && event.source === player && event.cards?.length > 0;
+				if (event.player === player || !event.cards?.length) return false;
+				const hand = event.getl(player).hs;
+				return hand.some(card => event.cards.includes(card));
 			}
 			return (player.storage.fh_renai4_map?.[event.player?.playerid] || 0) > 0;
 		},

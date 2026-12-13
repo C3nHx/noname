@@ -1,6 +1,6 @@
 // 烽火连天战斗技能与伤害结算共用辅助函数
 import { lib, game, get } from "noname";
-import { isCardInPrivateDiscard, takeCardsFromPrivateDiscard } from "./privatePile.js";
+import { isCardInPrivateDiscard } from "./privatePile.js";
 
 /** 判断伤害事件或卡牌是否带有指定属性（兼容 fire|thunder 等复合属性） */
 export function hasDamageNature(target, nature) {
@@ -50,7 +50,7 @@ export function isCardInDiscardArea(card, allowOrdering = false) {
 	return false;
 }
 
-/** 筛选仍位于弃牌堆/私人弃牌堆（或处理区）的卡牌，并同步移出私人弃牌堆 */
+/** 只筛选可回收的牌。gain 可能被取消，私人索引由实际移牌后的 fh_private_pile_sync 更新。 */
 export function claimDiscardedCards(cards, { allowOrdering = false } = {}) {
 	if (!Array.isArray(cards) || !cards.length) return [];
 	const live = [];
@@ -62,7 +62,6 @@ export function claimDiscardedCards(cards, { allowOrdering = false } = {}) {
 			live.push(c);
 		}
 	}
-	if (live.length) takeCardsFromPrivateDiscard(live);
 	return live;
 }
 

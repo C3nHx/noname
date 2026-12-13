@@ -5,8 +5,8 @@ import { lib, game, ui, get, _status } from "noname";
 import { SPIRITS } from "../data/spirits.js";
 import { SPIRIT_EQUIP_TEMPLATES } from "../data/spiritEquips.js";
 import { getCharInfo, getEligibleGeneralPool, pickOne, randInt, resolveSkillId, sampleUnique } from "../core/helpers.js";
-import { findPrivatePileCards, getPrivateDiscardCards, isCardInPrivateDiscard, takeCardsFromPrivateDiscard } from "./privatePile.js";
-import { reduceDamage } from "./damageUtils.js";
+import { findPrivatePileCards, getPrivateDiscardCards, isCardInPrivateDiscard } from "./privatePile.js";
+import { claimDiscardedCards, isCardInDiscardArea, reduceDamage } from "./damageUtils.js";
 
 /** 读取当前牌局将灵快照 */
 function snap(player) {
@@ -56,22 +56,10 @@ function addQinggang(target, card) {
 	target.storage.qinggang2.add(card);
 }
 
-/** 当前回合唯一键（优先使用 phase 事件 ID，确保额外回合不会串用限次计数） */
-function turnKey() {
-	const phaseEvt = typeof get?.event === "function" ? get.event()?.getParent?.("phase", true) : null;
-	if (phaseEvt && phaseEvt.id !== undefined) {
-		return `p_${phaseEvt.id}`;
-	}
-	const phaseCnt = typeof game?.getGlobalHistory === "function" ? game.getGlobalHistory("everything", e => e.name === "phase").length : 0;
-	return `${game.roundNumber || 0}_${_status.currentPhase?.playerid || "x"}_${phaseCnt}`;
-}
-
-/** 读取/递增每回合限次计数 */
+/** 引擎在每个回合（含同角色连续额外回合）递增 phaseNumber。 */
 function getTurnCnt(player, key) {
-	const tk = turnKey();
-	player.storage._fhSpTurn ??= {};
-	if (player.storage._fhSpTurnKey !== tk) {
-		player.storage._fhSpTurnKey = tk;
+	if (player.storage._fhSpTurnKey !== game.phaseNumber || !player.storage._fhSpTurn) {
+		player.storage._fhSpTurnKey = game.phaseNumber;
 		player.storage._fhSpTurn = {};
 	}
 	return player.storage._fhSpTurn[key] || 0;
@@ -129,11 +117,11 @@ function findZoneCards(zone, filterFn, n = 1) {
 	return sampleUnique(matched, Math.min(n, matched.length));
 }
 
-/** 按归属从角色对应牌堆检索至多 n 张牌（主将优先从私人牌堆摘取，不足时兜底公共牌堆，避免公共牌污染私人牌堆） */
+/** 检索时保留索引，等 gain 成功后再由场景技同步牌堆，避免获得被取消时丢牌。 */
 function findPlayerPileCards(target, filterFn, n = 1) {
 	if (n <= 0) return [];
-	if (target && target === game.me) {
-		const priv = findPrivatePileCards(filterFn, { start: "random", limit: n, remove: true });
+	if (target && target === _status.fhPrivate?.owner) {
+		const priv = findPrivatePileCards(filterFn, { start: "random", limit: n });
 		if (priv.length >= n) return priv;
 		const pub = findZoneCards(ui.cardPile, c => filterFn(c) && !priv.includes(c), n - priv.length);
 		return priv.concat(pub);
@@ -166,27 +154,46 @@ function countDiscardCards(filterFn = () => true) {
 	return getAllDiscardCards(filterFn).length;
 }
 
-/** 从公共+私人弃牌堆随机抽取至多 n 张满足条件的牌（若来自私人弃牌堆则同步摘除，防悬空引用） */
-function takeDiscardCards(filterFn = () => true, n = 1) {
+/** 从公共和私人弃牌堆随机选出至多 n 张符合条件的牌。 */
+function findDiscardCards(filterFn = () => true, n = 1) {
 	const matched = getAllDiscardCards(filterFn);
 	if (!matched.length || n <= 0) return [];
-	const chosen = sampleUnique(matched, Math.min(n, matched.length));
-	takeCardsFromPrivateDiscard(chosen);
-	return chosen;
+	return sampleUnique(matched, Math.min(n, matched.length));
 }
 
-/** 筛选并安全摘取仍位于公共弃牌堆、私人弃牌堆（或可选处理区）的指定实体牌 */
-function takeRecoverableCards(cards, { allowOrdering = false } = {}) {
-	if (!Array.isArray(cards) || !cards.length) return [];
-	const live = cards.filter(c => {
-		if (!c || get.itemtype(c) !== "card") return false;
-		const pos = get.position(c, true);
-		if (pos === "d") return true;
-		if (allowOrdering && pos === "o") return true;
-		return isCardInPrivateDiscard(c);
-	});
-	if (live.length) takeCardsFromPrivateDiscard(live);
-	return live;
+/** 只认本次使用或打出后实际从处理区进入弃牌堆的实体牌，排除同时结算的其他牌。 */
+function getDiscardedAction(event) {
+	const parent = event.getParent();
+	if (parent.name !== "orderingDiscard") return null;
+	const action = parent.relatedEvent || parent.getParent();
+	if (action.name !== "useCard" && action.name !== "respond") return null;
+	const cards = event.cards.filter(card => action.cards?.includes(card) && isCardInDiscardArea(card));
+	return cards.length ? { action, cards } : null;
+}
+
+/** 遗计可分配任意手牌。姝丽只允许分配本次获得的牌，每人一张。 */
+async function distributeSpiritCards(player, limit, gained = null) {
+	const recipients = new Set();
+	const canGive = card => !gained || gained.includes(card);
+	const canReceive = target => target !== player && !recipients.has(target);
+	while (limit > 0 && player.isIn() && player.countCards("h", canGive) && game.hasPlayer(canReceive)) {
+		const result = await player
+			.chooseCardTarget({
+				prompt: gained ? "【灵·姝丽】可交给其他角色一张本次获得的基本牌，每人限一张（取消结束分配）" : `【灵·遗计】可将至多${limit}张手牌交给其他角色（取消结束分配）`,
+				position: "h",
+				selectCard: gained ? 1 : [1, limit],
+				filterCard: canGive,
+				filterTarget: (_card, _player, target) => canReceive(target),
+				ai1: card => 5 - get.value(card),
+				ai2: target => get.attitude(player, target),
+			})
+			.forResult();
+		if (!result.bool || !result.cards?.length || !result.targets?.length) break;
+		limit -= result.cards.length;
+		const target = result.targets[0];
+		if (gained) recipients.add(target);
+		await player.give(result.cards, target);
+	}
 }
 
 /** 从当前已启用且未被禁用的蜀国武将中随机抽取一个可习得技能（供赵襄【扶汉】使用） */
@@ -515,7 +522,8 @@ export const spiritSkills = {
 		forced: true,
 		trigger: { source: "damageBegin2" },
 		filter(e, player) {
-			return e.player !== player && e.player.isDamaged() && getTurnCnt(player, "cc_2") < qIdx(player) + 1;
+			const q = qIdx(player);
+			return e.num > 0 && e.player !== player && (q >= 3 || e.player.isDamaged()) && getTurnCnt(player, "cc_2") < q + 1;
 		},
 		async content(_e, trigger, player) {
 			if (!tryTriggerSp(player, "fh_sp_caochun_2", "sk2", trigger.player)) return;
@@ -753,11 +761,12 @@ export const spiritSkills = {
 		forced: true,
 		trigger: { global: "damageBegin2" },
 		filter(e, player) {
-			return e.source && e.source !== player && _status.currentPhase === e.source && getTurnCnt(player, "hm_2") < (qIdx(player) >= 2 ? 2 : 1);
+			return e.num > 0 && e.source && e.source !== player && _status.currentPhase === e.source && getTurnCnt(player, "hm_2") < (qIdx(player) >= 2 ? 2 : 1);
 		},
 		async content(_e, trigger, player) {
-			if (!tryTriggerSp(player, "fh_sp_huaman_2", "sk2", trigger.source)) return;
+			// 限制的是前几次伤害，未命中也占一次判定机会。
 			incTurnCnt(player, "hm_2");
+			if (!tryTriggerSp(player, "fh_sp_huaman_2", "sk2", trigger.source)) return;
 			const q = qIdx(player);
 			const n = q >= 3 ? randInt(1, 2) : 1;
 			await player.draw(n);
@@ -1057,14 +1066,12 @@ export const spiritSkills = {
 			const gained = [];
 			for (const s of sampleUnique(["spade", "heart", "club", "diamond"], 4)) {
 				if (gained.length >= maxSuits) break;
-				const found = takeDiscardCards(c => get.suit(c) === s && !gained.includes(c), 1);
+				const found = findDiscardCards(c => get.suit(c) === s && !gained.includes(c), 1);
 				if (found.length) gained.push(found[0]);
 			}
 			if (gained.length) {
 				await player.gain({ cards: gained, animate: "gain2" });
 				if (q >= 1) player.storage.fh_slm_cards = gained;
-			} else {
-				await player.draw(Math.min(2, maxSuits));
 			}
 		},
 	},
@@ -1345,31 +1352,19 @@ export const spiritSkills = {
 	fh_sp_xiaosha_2: {
 		charlotte: true,
 		forced: true,
-		trigger: { player: ["phaseBegin", "phaseJieshuBegin"], source: "damageEnd" },
-		filter(_e, player, name) {
-			if (name === "phaseBegin") return (player.storage.fh_xs_dmg || 0) > 0;
-			if (name === "damageEnd") return _status.currentPhase === player;
-			return true;
-		},
+		trigger: { player: "phaseJieshuBegin" },
 		async content(event, trigger, player) {
-			if (event.triggername === "phaseBegin") {
-				player.storage.fh_xs_dmg = 0;
-				return;
-			}
-			if (event.triggername === "damageEnd") {
-				player.storage.fh_xs_dmg = (player.storage.fh_xs_dmg || 0) + (trigger.num || 1);
-				return;
-			}
-			const dmg = player.storage.fh_xs_dmg || 0;
-			player.storage.fh_xs_dmg = 0;
-			if (!tryTriggerSp(player, "fh_sp_xiaosha_2", "sk2")) return;
+			if (!rollSp(player, "sk2")) return;
+			const dmg = player.getHistory("sourceDamage").reduce((sum, damage) => sum + damage.num, 0);
 			const q = qIdx(player);
 			const minY = q >= 3 ? 3 : q === 2 ? 2 : 1;
 			const maxY = (q + 1) * 2; // 2/4/6/8
 			const y = Math.max(minY, Math.min(maxY, dmg));
-			const cards = takeDiscardCards(c => get.type(c) === "basic", y);
-			if (cards.length) await player.gain({ cards, animate: "gain2" });
-			else await player.draw(Math.min(3, y));
+			const cards = findDiscardCards(c => get.type(c) === "basic", y);
+			if (!cards.length) return;
+			logSp(player, "fh_sp_xiaosha_2");
+			await player.gain({ cards, animate: "gain2" });
+			await distributeSpiritCards(player, cards.length, cards);
 		},
 	},
 
@@ -1386,7 +1381,7 @@ export const spiritSkills = {
 			const n = q >= 1 ? randInt(1, Math.min(3, q)) : 0;
 			if (trigger.player === player) {
 				if (q === 0) {
-					const live = takeRecoverableCards(trigger.cards);
+					const live = claimDiscardedCards(trigger.cards, { allowOrdering: true });
 					if (live.length) await player.gain({ cards: live, animate: "gain2" });
 				} else {
 					await player.draw(n);
@@ -1395,7 +1390,7 @@ export const spiritSkills = {
 				if (q >= 1 && trigger.player?.isAlive()) {
 					await discardRandomCards(trigger.player, n, "he");
 				}
-				const live = takeRecoverableCards(trigger.cards);
+				const live = claimDiscardedCards(trigger.cards, { allowOrdering: true });
 				if (live.length) await player.gain({ cards: live, animate: "gain2" });
 			}
 		},
@@ -1460,8 +1455,6 @@ export const spiritSkills = {
 			if (gained.length) {
 				await player.gain({ cards: gained, animate: "gain2" });
 				game.updateRoundNumber?.();
-			} else {
-				await player.draw(Math.min(2, needSuits));
 			}
 			const nums = gained.map(c => get.number(c));
 			if (new Set(nums).size < nums.length && q >= 3) {
@@ -1519,15 +1512,18 @@ export const spiritSkills = {
 	fh_sp_zhaoxiang_1: {
 		charlotte: true,
 		forced: true,
-		trigger: { player: ["useCardAfter", "respondAfter"] },
-		filter: (e, player) => (e.card?.name === "sha" || e.card?.name === "shan") && getTurnCnt(player, "zx_1") < (qIdx(player) >= 3 ? 3 : qIdx(player) >= 1 ? 2 : 1),
-		async content(_e, trigger, player) {
-			if (!tryTriggerSp(player, "fh_sp_zhaoxiang_1", "sk1")) return;
+		trigger: { global: "cardsDiscardAfter" },
+		filter(event, player) {
+			const action = getDiscardedAction(event)?.action;
+			if (action?.player !== player || !["sha", "shan"].includes(action.card?.name)) return false;
+			return getTurnCnt(player, "zx_1") < (qIdx(player) >= 3 ? 3 : qIdx(player) >= 1 ? 2 : 1);
+		},
+		async content(event, trigger, player) {
+			const discarded = getDiscardedAction(trigger);
+			if (!discarded || !tryTriggerSp(player, "fh_sp_zhaoxiang_1", "sk1")) return;
 			incTurnCnt(player, "zx_1");
 			const q = qIdx(player);
-			// 兼容玩家私人弃牌堆回收，避免 fh_private_pile 先移走导致永远捡不回
-			const inDisc = takeRecoverableCards(trigger.cards);
-			if (inDisc.length) await player.gain({ cards: inDisc, animate: "gain2" });
+			await player.gain({ cards: claimDiscardedCards(discarded.cards), animate: "gain2" });
 			if (q >= 2) {
 				const maxDisc = q >= 3 ? 3 : 2;
 				const ts = await pickTarget(player, q >= 3 ? `【灵·芳魂】可弃置一名其他角色至多 ${maxDisc} 牌、摸牌并造成 1 点伤害` : `【灵·芳魂】可弃置一名其他角色至多 ${maxDisc} 牌并摸牌`, t => t !== player);
@@ -1657,16 +1653,14 @@ export const spiritSkills = {
 			incTurnCnt(player, "zgg_1");
 			const q = qIdx(player);
 			const n = q >= 3 ? randInt(2, 4) : q === 2 ? randInt(2, 3) : 1;
-			let tricks = findPlayerPileCards(player, c => get.type(c) === "trick", n);
+			let tricks = findPlayerPileCards(player, c => get.type2(c) === "trick", n);
 			if (tricks.length < n) {
-				const extra = takeDiscardCards(c => get.type(c) === "trick" && !tricks.includes(c), n - tricks.length);
+				const extra = findDiscardCards(c => get.type2(c) === "trick" && !tricks.includes(c), n - tricks.length);
 				tricks = tricks.concat(extra);
 			}
 			if (tricks.length) {
 				await player.gain({ cards: tricks, animate: "gain2" });
 				game.updateRoundNumber?.();
-			} else {
-				await player.draw(n);
 			}
 		},
 	},
@@ -1810,8 +1804,6 @@ export const spiritSkills = {
 				if (ts.length && player.getCards("h").includes(cs[0])) {
 					await player.useCard({ card: { name: "lebu" }, cards: cs, targets: [ts[0]] });
 				}
-			} else {
-				await player.draw(1);
 			}
 			if (q >= 3) {
 				const lebuHolder = game.findPlayer(p => p.side === player.side && p.countCards("j", c => c.name === "lebu" || c.viewAs === "lebu"));
@@ -1947,13 +1939,13 @@ export const spiritSkills = {
 		charlotte: true,
 		forced: true,
 		trigger: { player: "damageEnd" },
-		async content(_e, trigger, player) {
-			const cnt = trigger.num || 1;
+		async content(event, trigger, player) {
 			const q = qIdx(player);
 			const drawN = q >= 3 ? 3 : q >= 1 ? 2 : 1;
-			for (let i = 0; i < cnt; i++) {
+			for (let i = 0; i < trigger.num && player.isIn(); i++) {
 				if (!tryTriggerSp(player, "fh_sp_guojia_1", "sk1")) continue;
 				await player.draw(drawN);
+				await distributeSpiritCards(player, drawN);
 			}
 		},
 	},
@@ -1970,7 +1962,7 @@ export const spiritSkills = {
 		},
 		async content(_e, trigger, player) {
 			if (!tryTriggerSp(player, "fh_sp_guojia_2", "sk2")) return;
-			const live = takeRecoverableCards([trigger.result?.card], { allowOrdering: true });
+			const live = claimDiscardedCards([trigger.result?.card], { allowOrdering: true });
 			if (live.length) await player.gain({ cards: live, animate: "gain2" });
 			const q = qIdx(player);
 			if (q >= 2) await player.draw(q >= 3 ? 2 : 1);
@@ -2141,10 +2133,14 @@ export const spiritSkills = {
 		async content(event, trigger, player) {
 			if (event.triggername === "useCardAfter") {
 				player.storage._fhLbRecover = (player.storage._fhLbRecover || []).filter(evt => evt !== trigger);
-				const live = takeRecoverableCards(trigger.cards);
+				const live = claimDiscardedCards(trigger.cards, { allowOrdering: true });
 				if (live.length && player.isAlive()) {
 					await player.gain({ cards: live, animate: "gain2" });
 					game.log(player, "的【无双】收回了", live);
+				}
+				if (qIdx(player) >= 3 && player.isAlive()) {
+					const juedou = findDiscardCards(c => c.name === "juedou", 1);
+					if (juedou.length) await player.gain({ cards: juedou, animate: "gain2" });
 				}
 				return;
 			}
@@ -2170,10 +2166,6 @@ export const spiritSkills = {
 			for (const t of targets) addQinggang(t, trigger.card);
 			player.storage._fhLbRecover ??= [];
 			player.storage._fhLbRecover.push(trigger);
-			if (q >= 3) {
-				const juedou = takeDiscardCards(c => c.name === "juedou", 1);
-				if (juedou.length) await player.gain({ cards: juedou, animate: "gain2" });
-			}
 		},
 	},
 	fh_sp_lvbu_2: {
@@ -2181,6 +2173,9 @@ export const spiritSkills = {
 		forced: true,
 		trigger: { source: "damageEnd" },
 		filter(e, player) {
+			if (!e.card || e.num <= 0) return false;
+			const use = e.getParent("useCard", true);
+			if (use?.player !== player || use.card !== e.card) return false;
 			const q = qIdx(player);
 			const lim = q >= 3 ? 3 : q === 2 ? 2 : 1;
 			return e.player !== player && e.player.isAlive() && getTurnCnt(player, "lb_2") < lim;
@@ -2191,7 +2186,7 @@ export const spiritSkills = {
 			const q = qIdx(player);
 			await gainRandomCards(player, trigger.player, 1, "hej");
 			if (q === 1) await player.draw(1);
-			if (q >= 2 && trigger.player.isAlive()) await trigger.player.damage({ num: 1, source: player });
+			if (q >= 2 && trigger.player.isAlive()) await trigger.player.damage({ num: 1, source: player, nocard: true });
 		},
 	},
 
@@ -2254,7 +2249,7 @@ export const spiritSkills = {
 				if (ts[0].isAlive()) await player.useCard({ card: { name: "juedou", isCard: true }, targets: [ts[0]], addCount: false });
 			} else {
 				// 兼容私人弃牌堆回收，仅收回仍在弃牌堆/处理区的双方拼点牌
-				const backs = takeRecoverableCards([res?.player, res?.target], { allowOrdering: true });
+				const backs = claimDiscardedCards([res?.player, res?.target], { allowOrdering: true });
 				if (backs.length) await player.gain({ cards: backs, animate: "gain2" });
 				if (q >= 2) await player.draw(1);
 			}
@@ -2345,7 +2340,7 @@ export const spiritSkills = {
 					if (discT.length) await discardRandomCards(discT[0], 1, "he");
 				}
 				if (q === 1 && jres?.card) {
-					const live = takeRecoverableCards([jres.card], { allowOrdering: true });
+					const live = claimDiscardedCards([jres.card], { allowOrdering: true });
 					if (live.length) await player.gain({ cards: live, animate: "gain2" });
 				}
 				return;
@@ -2443,8 +2438,8 @@ export const spiritSkills = {
 			trigger.cancel();
 			await t.loseHp(1);
 			if (t.isAlive() && event.cards?.length) {
-				// 弃置的玩家私人牌会被 fh_private_pile 回收至私人弃牌堆，需先摘除再交给目标
-				const give = takeRecoverableCards(event.cards, { allowOrdering: true });
+				// 只交给目标仍可回收的牌。
+				const give = claimDiscardedCards(event.cards, { allowOrdering: true });
 				if (give.length) await t.gain({ cards: give, animate: "gain2" });
 			}
 		},
@@ -2546,7 +2541,8 @@ export const spiritSkills = {
 			}
 			if (!tryTriggerSp(player, "fh_sp_zhoufei_2", "sk2")) return;
 			const targetCnt = [2, 2, 3, 4][qIdx(player)] || 2;
-			const pool = sampleUnique(getAllDiscardCards(), getAllDiscardCards().length);
+			const discard = getAllDiscardCards();
+			const pool = sampleUnique(discard, discard.length);
 			const seen = new Set();
 			const picked = [];
 			for (const c of pool) {
@@ -2556,7 +2552,6 @@ export const spiritSkills = {
 				if (picked.length >= targetCnt) break;
 			}
 			if (picked.length) {
-				takeCardsFromPrivateDiscard(picked);
 				await player.gain({ cards: picked, animate: "gain2" });
 				player.storage.fh_zf_ks = picked;
 			}
@@ -2601,7 +2596,7 @@ export const spiritSkills = {
 					for (const h of player.getHistory?.("lose", l => l.type === "discard" && l.getParent?.("useCard", true) === evt) || []) {
 						if (h.cards?.length) discarded.addArray(h.cards);
 					}
-					const back = takeRecoverableCards(discarded);
+					const back = claimDiscardedCards(discarded);
 					if (back.length) await player.gain({ cards: back, animate: "gain2" });
 				}
 			}
@@ -2675,19 +2670,20 @@ export const spiritSkills = {
 	fh_sp_zhurong_2: {
 		charlotte: true,
 		forced: true,
-		trigger: { global: "useCardAfter" },
-		filter(e, player) {
-			if (e.player === player || !e.card) return false;
+		trigger: { global: "cardsDiscardAfter" },
+		filter(event, player) {
+			const e = getDiscardedAction(event)?.action;
+			if (e?.name !== "useCard" || e.player === player || !e.card) return false;
 			const q = qIdx(player);
 			if (getTurnCnt(player, "zr_2") >= (q >= 3 ? 3 : 2)) return false;
 			if (q === 0) return e.card.name === "nanman" || e.card.name === "wanjian";
 			return get.type(e.card) === "trick" && !!get.tag(e.card, "damage");
 		},
-		async content(_e, trigger, player) {
-			if (!tryTriggerSp(player, "fh_sp_zhurong_2", "sk2")) return;
+		async content(event, trigger, player) {
+			const discarded = getDiscardedAction(trigger);
+			if (!discarded || !tryTriggerSp(player, "fh_sp_zhurong_2", "sk2")) return;
 			incTurnCnt(player, "zr_2");
-			const cs = takeRecoverableCards(trigger.cards);
-			if (cs.length) await player.gain({ cards: cs, animate: "gain2" });
+			await player.gain({ cards: claimDiscardedCards(discarded.cards), animate: "gain2" });
 			const q = qIdx(player);
 			if (q >= 2) await player.draw(q >= 3 ? randInt(1, 2) : 1);
 		},
@@ -2729,12 +2725,10 @@ export const spiritSkills = {
 		async content(_e, _t, player) {
 			if (!tryTriggerSp(player, "fh_sp_guohuanghou_1", "sk1")) return;
 			const needType = qIdx(player) === 0 ? "basic" : "trick";
-			const cs = findPlayerPileCards(player, c => get.type(c) === needType, 1);
+			const cs = findPlayerPileCards(player, c => get.type2(c) === needType, 1);
 			if (cs.length) {
 				await player.gain({ cards: cs, animate: "gain2" });
 				game.updateRoundNumber?.();
-			} else {
-				await player.draw(1);
 			}
 		},
 	},
@@ -2758,9 +2752,8 @@ export const spiritSkills = {
 		async content(_e, _t, player) {
 			if (!tryTriggerSp(player, "fh_sp_sundeng_1", "sk1")) return;
 			const n = randInt(1, Math.min(3, qIdx(player) + 1));
-			const cs = takeDiscardCards(() => true, n);
+			const cs = findDiscardCards(() => true, n);
 			if (cs.length) await player.gain({ cards: cs, animate: "gain2" });
-			else await player.draw(1);
 		},
 	},
 	// 46. 荀攸：智愚
@@ -2907,14 +2900,13 @@ export const spiritSkills = {
 		forced: true,
 		trigger: { global: "phaseEnd" },
 		filter: (_e, player) => (player.getHistory("damage") || []).length > 0,
-		async content(_e, _t, player) {
-			if (!tryTriggerSp(player, "fh_sp_wenpin_1", "sk1")) return;
+		async content(event, trigger, player) {
+			if (!rollSp(player, "sk1")) return;
 			const cs = findPlayerPileCards(player, c => get.color(c) === "red", 1);
 			if (cs.length) {
+				logSp(player, "fh_sp_wenpin_1");
 				await player.gain({ cards: cs, animate: "gain2" });
 				game.updateRoundNumber?.();
-			} else {
-				await player.draw(1);
 			}
 		},
 	},
