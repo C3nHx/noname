@@ -4,6 +4,7 @@
 // 3. 敌方中高难战术补强（首领/高难兵粮距离补正，解决 6 人局对座永远贴不出兵粮的结构性死角）
 // 4. 提供智能选目标/智能拆牌/智能弃低价值牌辅助函数，替换各境域与 NPC 技能中的随机 pickOne
 import { game, get, _status } from "noname";
+import { getBattleHero } from "../core/helpers.js";
 
 /** 敌方核心高价值/毒瘤随从技能集合（副将优先集火、敌方优先救援） */
 const HIGH_PRIORITY_ENEMY_SKILLS = new Set(["fh_boss_taoqian", "fh_boss_shibi", "fh_npc_tengjia_guard", "fh_npc_chengkuang_sk", "fh_boss_xingchou", "fh_boss_huitu", "fh_boss_drum_left", "fh_boss_drum_right", "fh_npc_yuji_swap", "fh_npc_assassin_sk", "jijiu"]);
@@ -58,11 +59,12 @@ export function calcFenghuoAttitude(from, to) {
 	if (!from || !to) return 0;
 	if (from === to) return 10;
 
+	const hero = getBattleHero();
 	const sameSide = from.side === to.side;
 	if (sameSide) {
 		// 友方阵营（主将与副将互保，副将高度保护主将）
 		if (from.side === true) {
-			if (to === game.me) {
+			if (to === hero) {
 				const effHp = (to.hp || 0) + (to.hujia || 0);
 				return effHp <= 2 ? 12 : 10;
 			}
@@ -81,7 +83,7 @@ export function calcFenghuoAttitude(from, to) {
 
 	// 敌方 -> 我方：强力集火我方主将（击杀主将即获胜）
 	if (from.side === false) {
-		if (to === game.me) {
+		if (to === hero) {
 			let hate = -10.5;
 			const effHp = (to.hp || 0) + (to.hujia || 0);
 			if (effHp <= 2) hate -= 3.5;
@@ -90,7 +92,7 @@ export function calcFenghuoAttitude(from, to) {
 			return hate;
 		}
 		// 对我方副将：仅在医师/解烦卫等强辅助且主将血量尚充裕时适度施压，否则明显低于主将
-		const meEffHp = game.me?.isAlive?.() ? (game.me.hp || 0) + (game.me.hujia || 0) : 99;
+		const meEffHp = hero?.isAlive?.() ? (hero.hp || 0) + (hero.hujia || 0) : 99;
 		if (meEffHp > 3 && hasAnySkill(to, HIGH_VALUE_DEPUTY_SKILLS)) {
 			return -6.5;
 		}
@@ -110,8 +112,8 @@ export function pickSmartEnemyTarget(actor, candidates = null) {
 	const pool = Array.isArray(candidates) ? candidates.filter(p => p && p.isAlive()) : game.filterPlayer(p => p.isAlive() && p.side !== actor?.side);
 	if (!pool.length) return null;
 	if (actor?.side === false) {
-		const meHit = pool.find(p => p === game.me);
-		if (meHit) return meHit;
+		const hero = getBattleHero();
+		if (pool.includes(hero)) return hero;
 	}
 	return pool.slice().sort((a, b) => {
 		const sa = (a.hp || 0) + (a.hujia || 0) + a.countCards("h") * 0.35;
@@ -185,7 +187,7 @@ function targetNeedsDelay(target, cardName) {
 
 /** 判断角色本阶段手里是否有可对敌方主将使用的有效【杀】 */
 function hasUsableShaForEnemy(player) {
-	const me = game.me;
+	const me = getBattleHero();
 	if (!me?.isAlive()) return false;
 	return player.getCards("h", c => c.name === "sha").some(c => player.canUse(c, me, true));
 }
@@ -219,7 +221,7 @@ export const enemyAiSkills = {
 				if (!player || player.side !== false || !item || typeof item !== "object") return num;
 				const name = item.name;
 				if (!name) return num;
-				const me = game.me;
+				const me = getBattleHero();
 				const meAlive = Boolean(me?.isAlive());
 
 				// 先过牌扩充手牌选择空间
@@ -278,14 +280,16 @@ export const enemyAiSkills = {
 				if (name === "lebu" || name === "bingliang") return Math.max(num, 8.2);
 				if (name === "wuxie" || name === "wuxiekeji") {
 					// 主将挂着乐/兵，或己方首领在场时极高评价无懈可击
-					const meControlled = game.me?.isAlive() && (game.me.hasJudge("lebu") || game.me.hasJudge("bingliang"));
+					const hero = getBattleHero();
+					const meControlled = hero?.isAlive() && (hero.hasJudge("lebu") || hero.hasJudge("bingliang"));
 					return Math.max(num, meControlled ? 9.5 : 8.4);
 				}
 				if (name === "tao") return Math.max(num, player.hp <= 2 || player._fhIsBoss ? 10 : 8.5);
 				if (name === "shunshou" || name === "guohe") return Math.max(num, 7.6);
 				if (name === "tengjia") {
 					// 若玩家持有火杀/火攻倾向（例如翼火蛇或火攻套），降低穿藤甲自杀意愿
-					if (game.me?.hasSkill?.("fh_act_yihuoshe") || game.me?.hasSkill?.("fh_pas_longyin")) {
+					const hero = getBattleHero();
+					if (hero?.hasSkill("fh_act_yihuoshe") || hero?.hasSkill("fh_pas_longyin")) {
 						return Math.min(num, 1.5);
 					}
 				}
@@ -298,7 +302,8 @@ export const enemyAiSkills = {
 				if (name === "wuxie" || name === "wuxiekeji") return Math.max(num, 8.6);
 				if (name === "tao") return Math.max(num, 9.2);
 				if (name === "shunshou" || name === "guohe") return Math.max(num, 7.8);
-				if (name === "tengjia" && (game.me?.hasSkill?.("fh_act_yihuoshe") || game.me?.hasSkill?.("fh_pas_longyin"))) {
+				const hero = getBattleHero();
+				if (name === "tengjia" && (hero?.hasSkill("fh_act_yihuoshe") || hero?.hasSkill("fh_pas_longyin"))) {
 					return Math.min(num, 1.5);
 				}
 				return num;
@@ -311,7 +316,7 @@ export const enemyAiSkills = {
 					if (!player || player.side !== false || !target || target.side !== true || !card) return;
 					const name = card.name;
 					if (!name) return;
-					const isMain = target === game.me;
+					const isMain = target === getBattleHero();
 					// 1. 强力果断对主将贴【乐不思蜀】与【兵粮寸断】
 					if ((name === "lebu" || name === "bingliang") && isMain && targetNeedsDelay(target, name)) {
 						return [1, 0.4, 1.45, -1.2];

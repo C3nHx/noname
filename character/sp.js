@@ -1,14 +1,11 @@
 import { game, get, lib, _status, ui } from "noname";
 const characters = {
-  // 唐棠 by weiqiaocode
   tangtang: {
     sex: "female",
     group: "qun",
     hp: 3,
-    skills: ["zexing", "tt_zhiyi"],
-    img: "image/character/tangtang.png"
+    skills: ["zexing", "ttzhiyi"]
   },
-  // OL孙寒华 by WeiqiaoCode
   ol_sunhanhua: {
     sex: "female",
     group: "wu",
@@ -1844,8 +1841,9 @@ const cards = {
 };
 const pinyins = {};
 const skills = {
-  // 唐棠：择行 by weiqiaocode
+  // 唐棠：by weiqiaocode
   zexing: {
+    audio: 2,
     enable: "phaseUse",
     usable: 1,
     position: "he",
@@ -1904,7 +1902,7 @@ const skills = {
             const loss = picked.reduce((sum, card) => sum + get.value(card, target2), 0);
             const sourceGain = picked.reduce((sum, card) => sum + get.value(card, source), 0) - get.value(shown2, source);
             let zhiyiValue = 0;
-            if (source.hasSkill("tt_zhiyi") && (source.getStat("triggerSkill").tt_zhiyi || 0) < 1) {
+            if (source.hasSkill("ttzhiyi") && (source.getStat("triggerSkill").ttzhiyi || 0) < 1) {
               const colors = [...new Set(picked.map((card) => get.color(card, false)).filter((color) => ["red", "black"].includes(color)))];
               const shownColor = get.color(shown2, source);
               const shownInHand = get.position(shown2) === "h";
@@ -1973,8 +1971,8 @@ const skills = {
       refused: { charlotte: true, onremove: true }
     }
   },
-  // 唐棠：知意 by weiqiaocode
-  tt_zhiyi: {
+  ttzhiyi: {
+    audio: 2,
     trigger: { global: ["gainAfter", "loseAsyncAfter"] },
     usable: 1,
     filter(event, player) {
@@ -1992,7 +1990,7 @@ const skills = {
       return colors.length > 0 && player.hasCard((card) => !cards2.includes(card) && colors.includes(get.color(card, player)), "h");
     },
     async cost(event, trigger, player) {
-      event.result = await player.chooseTarget(get.prompt("tt_zhiyi"), "令一名角色摸一张牌", (card, player2, target) => target.isIn()).set("ai", (target) => get.effect(target, { name: "draw" }, get.player(), get.player())).forResult();
+      event.result = await player.chooseTarget(get.prompt("ttzhiyi"), "令一名角色摸一张牌", (card, player2, target) => target.isIn()).set("ai", (target) => get.effect(target, { name: "draw" }, get.player(), get.player())).forResult();
     },
     async content(event, trigger, player) {
       if (event.targets[0].isIn()) await event.targets[0].draw();
@@ -2000,7 +1998,7 @@ const skills = {
   },
   // OL孙寒华 by WeiqiaoCode
   ol_cailian_skill: {
-    charlotte: true,
+    equipSkill: true,
     forced: true,
     trigger: {
       source: "damageBegin1",
@@ -2032,6 +2030,7 @@ const skills = {
     }
   },
   olhuaguang: {
+    audio: 2,
     trigger: {
       global: "roundStart",
       player: "phaseZhunbeiBegin"
@@ -2126,6 +2125,7 @@ const skills = {
     }
   },
   olxuanbai: {
+    audio: 2,
     forced: true,
     popup: false,
     derivation: ["oldangmo", "oljihui", "olxiaju"],
@@ -3438,9 +3438,7 @@ const skills = {
   //王皑（春丽来咯）
   qinmian: {
     audio: 2,
-    trigger: {
-      player: ["phaseZhunbeiBegin", "damageEnd"]
-    },
+    trigger: { player: ["phaseZhunbeiBegin", "damageEnd"] },
     getIndex: (event) => event.name == "damage" ? event.num : 1,
     check: () => true,
     frequent: true,
@@ -3454,9 +3452,7 @@ const skills = {
     subSkill: {
       damage: {
         audio: "qinmian",
-        trigger: {
-          global: "phaseJieshuBegin"
-        },
+        trigger: { global: "phaseEnd" },
         filter(event, player) {
           return player.hasCards("h", (card) => card.hasGaintag("qinmian"));
         },
@@ -8699,9 +8695,8 @@ const skills = {
   },
   //OL蔡贞姬
   olkedi: {
-    trigger: {
-      player: "useCardAfter"
-    },
+    audio: 2,
+    trigger: { player: "useCardAfter" },
     filter(event, player) {
       if (!player.hasHistory("lose", (evtx) => evtx?.hs?.length && (evtx.relatedEvent || evtx.getParent()) == event)) {
         return false;
@@ -8747,9 +8742,8 @@ const skills = {
     }
   },
   olcunze: {
-    trigger: {
-      player: "phaseJieshuBegin"
-    },
+    audio: 2,
+    trigger: { player: "phaseJieshuBegin" },
     async cost(event, trigger, player) {
       event.result = await player.chooseTarget(get.prompt2(event.skill)).set("ai", (target) => {
         let att = get.attitude(get.player(), target);
@@ -47860,8 +47854,8 @@ const translates = {
   tangtang: "唐棠",
   zexing: "择行",
   zexing_info: "出牌阶段限一次，你可展示一张牌并选择一名其他角色，令其选择一项：1.你观看其手牌并获得两张与展示牌花色不同的牌，然后其获得展示牌；2.其失去1点体力，然后你可重新选择一名其他角色并重复此流程（本回合每名角色限一次）。",
-  tt_zhiyi: "知意",
-  tt_zhiyi_info: "每回合限一次，当你获得牌后或其他角色获得你的牌后，若你手牌中有其他此颜色的牌，你可令一名角色摸一张牌。",
+  ttzhiyi: "知意",
+  ttzhiyi_info: "每回合限一次，当你获得牌后或其他角色获得你的牌后，若你手牌中有其他此颜色的牌，你可令一名角色摸一张牌。",
   ol_sunhanhua: "OL孙寒华",
   ol_sunhanhua_prefix: "OL",
   ol_cailian: "彩莲",
@@ -50352,6 +50346,32 @@ const dynamicTranslates = {
 };
 const perfectPairs = {};
 const voices = {
+  "#olkedi1": "至音一叠分十二，此来已去十二年。",
+  "#olkedi2": "竹生云梦之南，鉴在柯亭之下。",
+  "#olcunze1": "既离症孽，不可使受三冬之寒。",
+  "#olcunze2": "手心手背，俱是为娘的至亲骨肉。",
+  "#ol_caizhenji:die": "承儿，娘还能再看看你吗……",
+  "#olshilun1": "君之才学，不过吾口中三五字评耳。",
+  "#olshilun2": "月旦雅评，观行辨心，以定一世之论。",
+  "#olzhuoming1": "天下方乱，吾欲濯君清名，以彰道业。",
+  "#olzhuoming2": "荐之如龙之升，恶之似堕于渊。",
+  "#ol_xushao:die": "一言难尽天下事，此身去后，谁复月旦评？",
+  "#olhuaguang1": "沧海三变，桑田九迁，世事之易，惟不改此心。",
+  "#olhuaguang2": "莲华施济惠，善恶自昭明。",
+  "#ol_sunhanhua:die": "天有寒暑，人有死生，道本如是。",
+  "#olyanjing1": "四面俱合，可成田单之功！",
+  "#olyanjing2": "蛾贼妖风，怎摧炎汉之火！",
+  "#olfenyue1": "格黄天易，然格苍天难。",
+  "#olfenyue2": "黄贼可伐，而善不可伐！",
+  "#ol_huangfusong:die": "杖钺振旅，只堪一用……",
+  "#qinmian1": "巾帼善技击，只以武道论高低。",
+  "#qinmian2": "心慎身稳，交手便见真章。",
+  "#wangai:die": "武道漫漫，今日妾至半途。",
+  "#zexing1": "荒山也出贵女，宦家何不可择良人？",
+  "#zexing2": "姻缘契定于己心，安能委诸媒妁。",
+  "#ttzhiyi1": "君心自系天下，然惜君劳苦者，唯妾一人。",
+  "#ttzhiyi2": "庙堂风波起，阖归此户，自有清安。",
+  "#tangtang:die": "院中棠华，不复四时荣盛。",
   "#olbiguo1": "三军号令皆自我出，莫要再来置喙！",
   "#olbiguo2": "黄河奔流入海，未假外力！",
   "#oldouyu1": "安静如斯？嗯，必是腹诽！",

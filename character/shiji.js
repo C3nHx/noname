@@ -756,7 +756,25 @@ const skills = {
         }
       }
     },
+    init(player) {
+      player.addSkill("mbdingyi_die");
+    },
+    onremove(player) {
+      if (!player.hasSkill("mbdingyi", null, false, false) && !player.hasSkill("mbfubi", null, false, false)) {
+        player.removeSkill("mbdingyi_die");
+        game.countPlayer((current) => current.removeSkill("mbdingyi_buff"));
+      }
+    },
     subSkill: {
+      die: {
+        charlotte: true,
+        silent: true,
+        trigger: { player: "die" },
+        forceDie: true,
+        async content(event, trigger, player) {
+          game.countPlayer((current) => current.removeSkill("mbdingyi_buff"));
+        }
+      },
       buff: {
         charlotte: true,
         forced: true,
@@ -866,6 +884,15 @@ const skills = {
     enable: "phaseUse",
     usable: 1,
     filterTarget: true,
+    init(player) {
+      player.addSkill("mbdingyi_die");
+    },
+    onremove(player) {
+      if (!player.hasSkill("mbdingyi", null, false, false) && !player.hasSkill("mbfubi", null, false, false)) {
+        player.removeSkill("mbdingyi_die");
+        game.countPlayer((current) => current.removeSkill("mbdingyi_buff"));
+      }
+    },
     async content(event, trigger, player) {
       const { target } = event;
       const storage = target.storage.mbdingyi_buff ?? [0, 0, 0, 0];

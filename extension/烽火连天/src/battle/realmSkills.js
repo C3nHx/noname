@@ -1,7 +1,7 @@
 // 场景技「兵尽」、12 个副将/骑兵技、以及全部 24 个「境」BOSS 与高低层通用技能（全 Async Content；将灵与装备技位于 spiritSkills.js）
 import { lib, game, get, _status } from "noname";
 import { BINGJIN_ROUND, MAX_PUBLIC_SHUFFLES } from "../constants.js";
-import { pickOne, randInt } from "../core/helpers.js";
+import { getBattleHero, pickOne, randInt } from "../core/helpers.js";
 import { cleanRevivedPlayerState, hasDamageNature, isLinkedDamage, reduceDamage } from "./damageUtils.js";
 import { pickLeastValuableCard, pickSmartDiscardCard, pickSmartEnemyTarget } from "./enemyAi.js";
 
@@ -9,7 +9,7 @@ const TYPE_LABEL = { basic: "本", trick: "囊", equip: "备" };
 
 /** 解析技能持有者的首要敌对目标（敌将持有时锁定主将，我方通过【学习套】习得或【军令状】劝降后自动锁定敌方） */
 function resolvePrimaryOpponent(player, extraFilter = null) {
-	const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+	const hero = getBattleHero();
 	if (hero && hero !== player && hero.side !== player?.side && hero.isAlive() && (!extraFilter || extraFilter(hero))) {
 		return hero;
 	}
@@ -75,18 +75,15 @@ export const realmSkills = {
 		mod: {
 			globalTo: (_from, to, dist) => (to.hp <= 2 ? dist + 1 : dist),
 		},
-		trigger: { source: "damageBegin2", player: "phaseUseBegin" },
-		filter(event, player, name) {
-			if (name === "phaseUseBegin") return Boolean(player.storage.fh_yc_used);
-			return event.num > 0 && event.card?.name === "sha" && !player.storage.fh_yc_used;
+		trigger: { player: "useCard" },
+		filter(event, player) {
+			if (event.card?.name !== "sha") return false;
+			const phase = event.getParent("phaseUse", true);
+			return phase?.player === player && player.getHistory("useCard", evt => evt.card.name === "sha" && evt.getParent("phaseUse", true) === phase)[0] === event;
 		},
 		async content(event, trigger, player) {
-			if (event.triggername === "phaseUseBegin") player.storage.fh_yc_used = false;
-			else {
-				player.logSkill("fh_dep_yicong", trigger.player);
-				player.storage.fh_yc_used = true;
-				trigger.num++;
-			}
+			player.logSkill("fh_dep_yicong", trigger.targets);
+			trigger.baseDamage = (trigger.baseDamage ?? 1) + 1;
 		},
 	},
 	fh_dep_hubao_sk: {
@@ -124,9 +121,12 @@ export const realmSkills = {
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseDrawBegin2") {
 				trigger.num++;
-			} else if (game.me?.isAlive() && game.me !== player && player.countCards("h") > 2) {
+				return;
+			}
+			const hero = getBattleHero();
+			if (hero?.isAlive() && hero !== player && player.countCards("h") > 2) {
 				const c = pickOne(player.getCards("h"));
-				if (c) await game.me.gain({ cards: [c], source: player, animate: "giveAuto" });
+				if (c) await hero.gain({ cards: [c], source: player, animate: "giveAuto" });
 			}
 		},
 	},
@@ -161,17 +161,20 @@ export const realmSkills = {
 	fh_dep_yishi_sk: {
 		forced: true,
 		trigger: { player: "phaseJieshuBegin" },
-		filter: () => game.me?.isAlive() && game.me.isDamaged(),
-		async content() {
-			await game.me.recover(1);
+		filter() {
+			const hero = getBattleHero();
+			return hero?.isAlive() && hero.isDamaged();
+		},
+		async content(event, trigger, player) {
+			await getBattleHero().recover(1);
 		},
 	},
 	fh_dep_junshi_sk: {
 		forced: true,
 		trigger: { player: "phaseZhunbeiBegin" },
-		filter: () => game.me?.isAlive(),
-		async content() {
-			await game.me.draw(1);
+		filter: () => getBattleHero()?.isAlive(),
+		async content(event, trigger, player) {
+			await getBattleHero().draw(1);
 		},
 	},
 	fh_dep_xiandeng_sk: {
@@ -188,7 +191,7 @@ export const realmSkills = {
 		forced: true,
 		priority: -2, // 副将掉血分担排在免费限伤/减伤之后
 		trigger: { global: "damageBegin4" },
-		filter: (e, p) => e.player === game.me && e.num > 0 && p.hp > 1 && p.storage.fh_jf_r !== game.roundNumber,
+		filter: (e, p) => e.player === getBattleHero() && e.num > 0 && p.hp > 1 && p.storage.fh_jf_r !== game.roundNumber,
 		async content(_e, trigger, player) {
 			player.storage.fh_jf_r = game.roundNumber;
 			reduceDamage(trigger, 1);
@@ -228,13 +231,13 @@ export const realmSkills = {
 			const cur = _status.currentPhase;
 			if (!cur || !cur.isAlive() || cur === player || cur.side === player.side) return false;
 			if (player.side === false) {
-				const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+				const hero = getBattleHero();
 				if (hero && cur !== hero) return false;
 			}
 			if (name === "gainAfter") {
-				return event.player === cur && !cur.hasSkill("fh_zr_lock") && Boolean(event.getParent?.("phaseUse")) && cur.countCards("h") > 10;
+				return event.player === cur && !cur.hasSkill("fh_zr_lock") && event.getParent("phaseUse", true)?.player === cur && cur.countCards("h") > 10;
 			}
-			return event.num > 0 && event.player === player;
+			return event.num > 0 && event.player === player && event.source === cur;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseAfter") {
@@ -477,8 +480,9 @@ export const realmSkills = {
 	fh_boss_hexian: {
 		forced: true,
 		trigger: { global: ["phaseUseBegin", "useCardAfter"] },
-		filter(event, player) {
-			return event.player && event.player.side !== player.side && _status.currentPhase === event.player;
+		filter(event, player, name) {
+			if (!event.player || event.player.side === player.side || _status.currentPhase !== event.player) return false;
+			return name === "phaseUseBegin" || event.getParent("phaseUse", true)?.player === event.player;
 		},
 		async content(event, trigger, player) {
 			const target = trigger.player;
@@ -538,7 +542,7 @@ export const realmSkills = {
 		forced: true,
 		trigger: { player: "phaseJieshuBegin", source: "damageBegin2" },
 		filter(event, player, name) {
-			if (name === "damageBegin2") return event.num > 0 && _status.currentPhase === player && Boolean(event.getParent?.("phaseUse"));
+			if (name === "damageBegin2") return event.num > 0 && event.getParent("phaseUse", true)?.player === player;
 			return Boolean(resolvePrimaryOpponent(player));
 		},
 		async content(event, trigger, player) {
@@ -557,7 +561,7 @@ export const realmSkills = {
 		forced: true,
 		trigger: { player: ["phaseZhunbeiBegin", "phaseJieshuBegin"], source: "damageBegin2" },
 		filter(event, player, name) {
-			if (name === "damageBegin2") return event.num > 0 && _status.currentPhase === player && Boolean(event.getParent?.("phaseUse"));
+			if (name === "damageBegin2") return event.num > 0 && event.getParent("phaseUse", true)?.player === player;
 			return Boolean(resolvePrimaryOpponent(player));
 		},
 		async content(event, trigger, player) {
@@ -576,7 +580,7 @@ export const realmSkills = {
 		forced: true,
 		trigger: { player: ["phaseZhunbeiBegin", "phaseJieshuBegin"], source: "damageBegin2" },
 		filter(event, player, name) {
-			if (name === "damageBegin2") return event.num > 0 && _status.currentPhase === player && Boolean(event.getParent?.("phaseUse"));
+			if (name === "damageBegin2") return event.num > 0 && event.getParent("phaseUse", true)?.player === player;
 			return Boolean(resolvePrimaryOpponent(player));
 		},
 		async content(event, trigger, player) {
@@ -955,16 +959,16 @@ export const realmSkills = {
 		silent: true,
 		direct: true,
 		trigger: { player: ["useCardAfter", "phaseEnd", "phaseUseBegin"] },
-		filter(_e, player, name) {
+		filter(event, player, name) {
 			if (name === "phaseUseBegin") return Boolean(player.storage.fh_by_last || player.storage.fh_by_mark);
-			if (name === "useCardAfter") return _status.currentPhase === player;
+			if (name === "useCardAfter") return event.getParent("phaseUse", true)?.player === player;
 			return (player.storage.fh_by_mark || 0) > 0;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "phaseUseBegin") {
 				player.storage.fh_by_last = null;
 				player.storage.fh_by_mark = 0;
-			} else if (event.triggername === "useCardAfter" && _status.currentPhase === player) {
+			} else if (event.triggername === "useCardAfter") {
 				const t = get.type(trigger.card, "trick");
 				if (player.storage.fh_by_last && player.storage.fh_by_last === t) {
 					player.logSkill("fh_boss_bingying");
@@ -1046,7 +1050,7 @@ export const realmSkills = {
 		trigger: { global: "damageBegin2" },
 		filter: (e, p) => e.num > 0 && e.source && e.source !== p && e.source.side === p.side && e.source.hasSkill("fh_boss_tongxin") && e.player && e.player.side !== p.side && !e.player.hasSkill("fh_boss_tongxin") && p.countCards("h") > 0,
 		async content(_e, trigger, player) {
-			const lethal = trigger.player === game.me && (trigger.player.hp || 0) + (trigger.player.hujia || 0) <= (trigger.num || 1) + 2;
+			const lethal = trigger.player === getBattleHero() && (trigger.player.hp || 0) + (trigger.player.hujia || 0) <= (trigger.num || 1) + 2;
 			const c = pickLeastValuableCard(player, "h", { allowEssential: lethal });
 			if (c) {
 				await player.discard({ cards: [c] });
@@ -1294,7 +1298,8 @@ export const realmSkills = {
 		filter: (_e, p) => p.hp > 1 && game.hasPlayer(t => t.side !== p.side && t.isAlive()),
 		async content(_e, _t, player) {
 			const enemies = game.filterPlayer(t => t.side !== player.side && t.isAlive());
-			enemies.sort((a, b) => Number(b === game.me) - Number(a === game.me) || a.hp - b.hp);
+			const hero = getBattleHero();
+			enemies.sort((a, b) => Number(b === hero) - Number(a === hero) || a.hp - b.hp);
 			const targets = enemies.slice(0, 2);
 			if (!targets.length) return;
 			for (const t of targets) {
@@ -1527,7 +1532,7 @@ export const realmSkills = {
 	fh_npc_ahuinan_sk: {
 		forced: true,
 		trigger: { source: "damageSource" },
-		filter: (e, p) => e.num > 0 && _status.currentPhase === p && Boolean(e.getParent?.("phaseUse")) && p.countCards("h") < p.hp,
+		filter: (e, p) => e.num > 0 && e.getParent("phaseUse", true)?.player === p && p.countCards("h") < p.hp,
 		async content(_e, _t, player) {
 			const need = Math.min(6, Math.max(0, player.hp - player.countCards("h")));
 			if (need > 0) await player.draw(need);
@@ -1571,7 +1576,7 @@ export const realmSkills = {
 		trigger: { player: "phaseDrawBefore" },
 		filter: (_e, p) => Boolean(resolvePrimaryOpponent(p, t => p.countCards("h") > 0 || t.countCards("h") > 0)),
 		async content(_e, trigger, player) {
-			const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+			const hero = getBattleHero();
 			let opp = null;
 			if (hero && hero !== player && hero.side !== player.side && hero.isAlive() && (player.countCards("h") > 0 || hero.countCards("h") > 0)) {
 				opp = hero;

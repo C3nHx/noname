@@ -9352,7 +9352,7 @@ const skills = {
     },
     async cost(event, trigger, player) {
       const dialog = [["give", "展示牌堆顶的一张牌并令一名角色获得之"]];
-      if (game.hasPlayer((current) => current.countCards("he", (card) => lib.filter.cardRecastable(card, player)))) {
+      if (game.hasPlayer((current) => current.hasCards("he", (card) => lib.filter.cardRecastable(card, player)))) {
         dialog.push(["recast", "重铸一名角色的三张牌"]);
       }
       const result = await player.chooseButton({
@@ -9366,13 +9366,14 @@ const skills = {
         },
         event2: event
       }).forResult();
-      if (!result.bool) return;
-      event.result = {
-        bool: result.bool,
-        cost_data: {
-          link: result.links[0]
-        }
-      };
+      if (result?.bool && result.links?.length) {
+        event.result = {
+          bool: result.bool,
+          cost_data: {
+            link: result.links[0]
+          }
+        };
+      }
     },
     async content(event, trigger, player) {
       const { link } = event.cost_data;
@@ -9380,7 +9381,7 @@ const skills = {
       if (link === "recast") {
         const targetResult = await player.chooseTarget({
           filterTarget(card, player2, target) {
-            return target.countCards("he", lib.filter.cardRecastable(card, player2));
+            return target.hasCards("he", (card2) => lib.filter.cardRecastable(card2, player2));
           },
           prompt: targetPrompt,
           ai(target) {
@@ -9392,6 +9393,7 @@ const skills = {
           },
           forced: true
         }).forResult();
+        if (!targetResult?.bool || !targetResult.targets?.length) return;
         const thisTarget = targetResult.targets[0];
         const phase = get.copy(event.getParent("phase"));
         if (thisTarget !== player) player.setStorage("twdumou", [thisTarget, phase]);
@@ -27360,7 +27362,7 @@ const skills = {
     },
     logTarget: "player",
     async content(event, trigger, player) {
-      trigger.player.addMark("equan", trigger.num, false);
+      trigger.player.addMark("equan", trigger.num);
     },
     group: ["equan_block", "equan_lose"],
     marktext: "毒",
@@ -27374,14 +27376,10 @@ const skills = {
         trigger: { player: "phaseZhunbeiBegin" },
         forced: true,
         filter() {
-          return game.hasPlayer(function(current) {
-            return current.hasMark("equan");
-          });
+          return game.hasPlayer((current) => current.hasMark("equan"));
         },
         logTarget() {
-          return game.filterPlayer(function(current) {
-            return current.hasMark("equan");
-          });
+          return game.filterPlayer((current) => current.hasMark("equan"));
         },
         async content(event, trigger, player) {
           game.countPlayer((current) => {
@@ -27402,9 +27400,10 @@ const skills = {
           return evt.name == "equan_lose" && evt.player == player;
         },
         async content(event, trigger, player) {
-          trigger.player.addTempSkill("baiban");
+          trigger.player.addTempSkill("equan_baiban");
         }
-      }
+      },
+      baiban: { charlotte: true, inherit: "baiban" }
     }
   },
   manji: {

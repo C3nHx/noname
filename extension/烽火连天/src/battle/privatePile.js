@@ -22,8 +22,7 @@ const origEngine = {
 	filterInD: null,
 	someInD: null,
 	everyInD: null,
-	olsbzhitianGetCards: null,
-	smyyingshiGetCards: null,
+	skillMethods: [],
 	cardPileEl: null,
 	cardPileInsertBefore: null,
 	cardPileAppendChild: null,
@@ -404,12 +403,12 @@ export function returnCardToPrivatePile(card) {
 	putCardsToPrivatePile(card, { position: "random" });
 }
 
-/** 判断卡牌是否带有跨回合保留于弃牌堆检索的 eternal_* 永久标记（如【七擒】） */
+/** 判断卡牌是否带有跨回合保留于弃牌堆检索的 eternal_* 永久标记（如【绮琴】） */
 function hasEternalGaintag(card) {
 	return Boolean(Array.isArray(card?.gaintag) && card.gaintag.some(tag => typeof tag === "string" && tag.startsWith("eternal_")));
 }
 
-/** 将误入公共弃牌堆的玩家私人卡牌回收至私人弃牌堆（默认保留带 eternal_* 永久标记的牌直至洗牌前，兼容【七擒】等直读检索） */
+/** 私人牌进入弃牌堆后归档，带永久标记的牌保留到私人洗牌前，供【绮琴】等直接检索。 */
 export function reclaimPrivateDiscards({ includeEternal = false } = {}) {
 	const st = _status.fhPrivate;
 	if (!st || !ui.discardPile) return;
@@ -525,42 +524,32 @@ function tagGuanxingPrompt(ev, prefix) {
 function isPlayerPrivatePileContext() {
 	if (!isFenghuoPrivateActive()) return false;
 	const owner = _status.fhPrivate.owner;
-	if (!owner || (owner !== game.me && owner !== game.me?._trueMe)) return false;
 	const ev = _status.event;
 	if (!ev) return false;
 	if (isEndPhasePublicGuanxing(ev)) return false;
-	// 检查当前及祖先事件链是否属于全局公共发牌/洗牌/五谷/逐鹿等共享牌池操作
+	// 取最近的事件操作者，同时保留整条事件链上公共发牌、五谷等共享牌池的优先级。
 	const seen = new Set();
-	let depth = 0;
+	let actor;
 	let cur = ev;
-	while (cur && !seen.has(cur) && depth < 16) {
+	while (cur && !seen.has(cur)) {
 		seen.add(cur);
 		if (PUBLIC_SHARED_EVENTS.has(cur.name)) return false;
 		if (cur.name === "useCard" && (cur.card?.name === "wugu" || cur.card?.name === "zhulu_card")) return false;
 		if (cur._fhForcePublicPile) return false;
-		cur = typeof cur.getParent === "function" ? cur.getParent() : cur.parent;
-		depth++;
+		actor ??= cur.player;
+		if (actor && actor !== owner) return false;
+		cur = typeof cur.getParent === "function" ? cur.getParent(1, true) : cur.parent;
 	}
-	if (ev.player) return ev.player === owner;
-	// 某些嵌套子事件（如 chooseCardButton / chooseControl / contentBefore）未显式填 player，向上追溯最近携带 player 的父事件
-	let pCur = typeof ev.getParent === "function" ? ev.getParent() : ev.parent;
-	let pDepth = 0;
-	while (pCur && pDepth < 6) {
-		if (PUBLIC_SHARED_EVENTS.has(pCur.name)) return false;
-		if (pCur.player) return pCur.player === owner;
-		pCur = typeof pCur.getParent === "function" ? pCur.getParent() : pCur.parent;
-		pDepth++;
-	}
-	return false;
+	return actor === owner;
 }
 
 /** 为防止公共牌堆与公共弃牌堆双空触发原生 game.over("平局")，提前检查并安全兜底 */
 function ensurePublicPileHasCards(need = 1) {
 	if (!ui.cardPile || !ui.discardPile) return;
-	// 洗公共牌堆前先确保玩家私人牌（含 eternal_* 标记牌）绝不混在公共弃牌堆或公共牌堆里
-	reclaimPrivateDiscards({ includeEternal: true });
 	reclaimPrivateFromCardPile("bottom");
-	const totalAvail = ui.cardPile.childNodes.length + ui.discardPile.childNodes.length;
+	// 公共牌足够时不触碰尚在结算或需由【绮琴】等技能检索的弃牌。
+	if (ui.cardPile.childNodes.length >= need) return;
+	const totalAvail = ui.cardPile.childNodes.length + Array.from(ui.discardPile.childNodes).filter(card => !card._fhPrivateOwner).length;
 	if (totalAvail >= need) return;
 	// 极端情况：公共牌全被场上角色握在手中，临时补发一套应急公共牌并记 1 次洗牌（仍受 10 次洗牌判负规则制约）
 	const emergencyPool = [
@@ -730,6 +719,8 @@ export function applyPrivatePileEnginePatches() {
 		const origGetCards = get.cards;
 		origEngine.getCards = origGetCards;
 		const wrappedCards = function fhGetCards(num, putBack) {
+			// 【雄志】先观看再尝试使用，不能使用时引擎不会另行放回这张牌。
+			if (_status.event?.name === "xiongzhi" && isFenghuoPrivateActive()) putBack = true;
 			if (isFenghuoPrivateActive() && isEndPhasePublicGuanxing(_status.event)) {
 				tagGuanxingPrompt(_status.event, "【公共牌堆·控下家】");
 				return safeCallPublicPull(origGetCards, num, putBack);
@@ -743,7 +734,7 @@ export function applyPrivatePileEnginePatches() {
 				// 此处由技能直接调用的 get.cards（如谋诸葛亮/标界诸葛亮观星、孤熠、七星、判定、拼点及亮牌顶技能）
 				// 优先从私人牌堆抽取并自动洗回私人弃牌堆，仅当私人牌堆与私人弃牌堆彻底双空凑不够张数时，
 				// 临时从公共牌堆借出差额（不带私人标记、用完/放回仍归公共牌堆），避免空观星、白耗次数或选牌卡死。
-				return pullFromPrivatePile(want, { bottom: false, putBack: Boolean(putBack), allowPublicFallback: true });
+				return pullFromPrivatePile(want, { putBack: Boolean(putBack), allowPublicFallback: true });
 			}
 			if (isFenghuoPrivateActive()) {
 				return safeCallPublicPull(origGetCards, num, putBack);
@@ -768,7 +759,7 @@ export function applyPrivatePileEnginePatches() {
 				// 记录非玩家角色直接调用 get.bottomCards 取走的牌，供【虎痴】等牌堆底监听技识别
 				if (!putBack && Array.isArray(res) && res.length) {
 					const actor = _status.event?.player;
-					if (actor && actor !== game.me) {
+					if (actor && actor !== _status.fhPrivate.owner) {
 						for (const c of res) {
 							c._fhDrawnFromBottomBy = actor.playerid;
 							c._fhDrawnFromBottomTurn = game.phaseNumber || 0;
@@ -864,16 +855,24 @@ export function applyPrivatePileEnginePatches() {
 		game.$cardsGotoPile = wrappedGotoPile;
 	}
 
-	// 5. 包装 game.washCard：洗公共牌堆前先回收残留私人牌（含 eternal_* 标记牌），确保公共洗牌 100% 纯净
+	// 5. 公共洗牌同步收集弃牌。暂存带永久标记的私人牌，收集完仍放回弃牌区。
 	if (typeof game.washCard === "function" && !game.washCard._fhPileWrapped) {
 		const origWashCard = game.washCard;
 		origEngine.washCard = origWashCard;
 		const wrappedWashCard = function fhWashCard() {
-			if (isFenghuoPrivateActive()) {
-				reclaimPrivateDiscards({ includeEternal: true });
-				reclaimPrivateFromCardPile("bottom");
+			if (!isFenghuoPrivateActive()) return origWashCard.call(this);
+			reclaimPrivateDiscards();
+			reclaimPrivateFromCardPile("bottom");
+			const discard = ui.discardPile;
+			const held = document.createDocumentFragment();
+			for (const card of Array.from(discard.childNodes)) {
+				if (card._fhPrivateOwner) held.appendChild(card);
 			}
-			return origWashCard.call(this);
+			try {
+				return origWashCard.call(this);
+			} finally {
+				discard.appendChild(held);
+			}
 		};
 		wrappedWashCard._fhPileWrapped = true;
 		game.washCard = wrappedWashCard;
@@ -952,33 +951,78 @@ export function applyPrivatePileEnginePatches() {
 		});
 	}
 
-	// 7. 兼容 OL 谋诸葛亮【知天】与晋司马懿【鹰视】（原版直接硬读 ui.cardPile.childNodes，改为主将优先检视私人牌堆顶，双空时兜底公共牌堆顶）
-	if (typeof lib?.skill?.olsbzhitian?.getCards === "function" && !lib.skill.olsbzhitian.getCards._fhPileWrapped) {
-		const origZhitianGetCards = lib.skill.olsbzhitian.getCards;
-		origEngine.olsbzhitianGetCards = origZhitianGetCards;
-		const wrappedZhitianGetCards = function fhOlsbzhitianGetCards(player) {
-			if (isFenghuoPrivateActive() && !game.online && player === _status.fhPrivate?.owner) {
-				const num = Math.max(1, 7 - (typeof player?.countMark === "function" ? player.countMark("olsbzhitian") : 0));
-				return pullFromPrivatePile(num, { bottom: false, putBack: true, allowPublicFallback: true });
-			}
-			return origZhitianGetCards.call(this, player);
-		};
-		wrappedZhitianGetCards._fhPileWrapped = true;
-		lib.skill.olsbzhitian.getCards = wrappedZhitianGetCards;
+	patchPileSkills();
+}
+
+/** 预览只展示当前确定的顺序。不能因 AI 评分、过滤或打开面板提前洗牌、补牌或触发判负。 */
+function peekPileCards(num, bottom = false) {
+	if (!(num > 0)) return [];
+	const st = _status.fhPrivate;
+	const cards = [];
+	for (let i = 0; i < st.pile.length; i++) {
+		const card = st.pile[bottom ? st.pile.length - i - 1 : i];
+		if (isCardRestingInPrivate(card)) cards.push(card);
+		if (cards.length >= num) return cards;
 	}
-	if (typeof lib?.skill?.smyyingshi?.getCards === "function" && !lib.skill.smyyingshi.getCards._fhPileWrapped) {
-		const origYingshiGetCards = lib.skill.smyyingshi.getCards;
-		origEngine.smyyingshiGetCards = origYingshiGetCards;
-		const wrappedYingshiGetCards = function fhSmyyingshiGetCards(player) {
-			if (isFenghuoPrivateActive() && !game.online && player === _status.fhPrivate?.owner) {
-				const num = Math.max(0, Number(player?.maxHp) || 0);
-				return num > 0 ? pullFromPrivatePile(num, { bottom: false, putBack: true, allowPublicFallback: true }) : [];
-			}
-			return origYingshiGetCards.call(this, player);
+	if (st.discard.some(isCardRestingInPrivate) || Array.from(ui.discardPile.childNodes).some(c => c._fhPrivateOwner)) return cards;
+	// 私人牌已全部取尽且没有可洗回的牌时，实际取牌才会接着使用公共牌堆。
+	const pub = Array.from(ui.cardPile.childNodes).filter(c => !c._fhPrivateOwner);
+	const need = num - cards.length;
+	return cards.concat(bottom ? pub.slice(-need).reverse() : pub.slice(0, need));
+}
+
+/** 适配直接读取公共牌堆 DOM 或 pileTop 的原版技能。仅替换主将的读取，退出时逐项还原。 */
+function patchPileSkills() {
+	const skills = lib.skill;
+	function patch(target, key, actor, read) {
+		const original = target?.[key];
+		if (typeof original !== "function" || original._fhPileWrapped) return;
+		const wrapped = function (...args) {
+			if (!isFenghuoPrivateActive() || game.online || actor(...args) !== _status.fhPrivate.owner) return original.apply(this, args);
+			return read.call(this, original, ...args);
 		};
-		wrappedYingshiGetCards._fhPileWrapped = true;
-		lib.skill.smyyingshi.getCards = wrappedYingshiGetCards;
+		wrapped._fhPileWrapped = true;
+		origEngine.skillMethods.push({ target, key, original, wrapped });
+		target[key] = wrapped;
 	}
+	const first = player => player;
+	const second = (_, player) => player;
+	const current = () => _status.event?.player;
+	patch(skills.olsbzhitian, "getCards", first, (_, player) => peekPileCards(Math.max(1, 7 - player.countMark("olsbzhitian"))));
+	patch(skills.smyyingshi, "getCards", first, (_, player) => peekPileCards(player.maxHp));
+	patch(
+		skills.olxiaofan,
+		"onChooseToUse",
+		event => event.player,
+		(_, event) => {
+			if (Array.isArray(event.olxiaofan_cards)) return;
+			const cards = peekPileCards(skills.olxiaofan.getNum(event.player) + 1, true);
+			if (cards.length) event.set("olxiaofan_cards", cards);
+		}
+	);
+
+	// 仅在同步的提示、AI 和视为牌计算期间提供私顶，避免改写其他角色的公共牌堆缓存。
+	function withTop(original, ...args) {
+		const top = peekPileCards(1)[0];
+		if (!top && original === originalYangView) return null;
+		const publicTop = _status.pileTop;
+		try {
+			_status.pileTop = top;
+			return original.apply(this, args);
+		} finally {
+			_status.pileTop = publicTop;
+		}
+	}
+	const originalYangView = skills.olsbzhijue?.subSkill?.yang?.viewAs;
+	patch(skills.spshicai, "prompt", current, withTop);
+	patch(skills.spshicai, "check", current, withTop);
+	patch(skills.spshicai2?.intro, "mark", (_dialog, _content, player) => player, withTop);
+	patch(skills.olsbzhitian?.subSkill?.huogong, "filter", second, withTop);
+	patch(skills.olsbzhijue, "filter", second, function (original, event, player) {
+		return (player.storage.olsbzhijue || peekPileCards(1).length > 0) && original.call(this, event, player);
+	});
+	patch(skills.olsbzhijue?.chooseButton, "prompt", second, withTop);
+	patch(skills.olsbzhijue?.subSkill?.yang, "viewAs", second, withTop);
 }
 
 /** 卸载并 100% 还原牌堆兼容补丁 */
@@ -1036,17 +1080,8 @@ export function restorePrivatePileEnginePatches() {
 		});
 		origEngine.everyInD = null;
 	}
-	if (origEngine.olsbzhitianGetCards) {
-		if (lib?.skill?.olsbzhitian) {
-			lib.skill.olsbzhitian.getCards = origEngine.olsbzhitianGetCards;
-		}
-		origEngine.olsbzhitianGetCards = null;
-	}
-	if (origEngine.smyyingshiGetCards) {
-		if (lib?.skill?.smyyingshi) {
-			lib.skill.smyyingshi.getCards = origEngine.smyyingshiGetCards;
-		}
-		origEngine.smyyingshiGetCards = null;
+	for (const { target, key, original, wrapped } of origEngine.skillMethods.splice(0)) {
+		if (target[key] === wrapped) target[key] = original;
 	}
 	if (origEngine.cardPileEl) {
 		if (origEngine.cardPileInsertBefore) origEngine.cardPileEl.insertBefore = origEngine.cardPileInsertBefore;
@@ -1094,13 +1129,9 @@ export const privatePileSkills = {
 			if (!st || st.owner !== player) return false;
 			return !event.otherGetCards && event.num > 0;
 		},
-		async content(_event, trigger) {
-			const fromBottom = Boolean(trigger.bottom);
+		async content(event, trigger, player) {
 			const parent = typeof trigger.getParent === "function" ? trigger.getParent() : trigger.parent;
-			const pendingPublicAttach =
-				parent?.name === "phaseDraw" && Array.isArray(parent.attachDraw)
-					? parent.attachDraw.filter(c => c && !c._fhPrivateOwner && c.parentNode === ui.cardPile)
-					: [];
+			const pendingPublicAttach = parent?.name === "phaseDraw" && Array.isArray(parent.attachDraw) ? parent.attachDraw.filter(c => c && !c._fhPrivateOwner && c.parentNode === ui.cardPile) : [];
 			trigger.otherGetCards = num => {
 				const out = [];
 				while (out.length < num && pendingPublicAttach.length > 0) {
@@ -1113,7 +1144,8 @@ export const privatePileSkills = {
 				}
 				const remain = num - out.length;
 				if (remain > 0) {
-					out.push(...pullFromPrivatePile(remain, { bottom: fromBottom }));
+					// 【寸目】【幻界】等在 drawBegin 才能确定本次摸牌方向。
+					out.push(...pullFromPrivatePile(remain, { bottom: Boolean(trigger.bottom) }));
 				}
 				if (out.length && typeof game.updateRoundNumber === "function") {
 					game.updateRoundNumber();

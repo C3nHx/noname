@@ -1,6 +1,6 @@
 // 挑战 NPC（隐世铁匠 / 卡牌商人 / 宝物商人）与彩蛋/奇遇战斗专属技能与秘宝词缀（全 Async Content）
 import { lib, game, get, _status } from "noname";
-import { pickOne, randInt } from "../core/helpers.js";
+import { getBattleHero, pickOne, randInt } from "../core/helpers.js";
 import { PUYUAN_POOL } from "../data/decks.js";
 import { hasDamageNature, reduceDamage } from "./damageUtils.js";
 import { pickLeastValuableCard, pickSmartDiscardCard, pickSmartEnemyTarget } from "./enemyAi.js";
@@ -260,7 +260,7 @@ export const npcSkills = {
 		filter: (_e, p) => p.countCards("h") > p.hp && game.hasPlayer(t => t !== p && t.side !== p.side && t.isAlive()) && p.storage.fh_npc_qh_round !== (game.roundNumber || 1),
 		async content(_e, _t, player) {
 			const hs = player.getCards("h");
-			const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+			const hero = getBattleHero();
 			const target = hero && hero !== player && hero.side !== player.side && hero.isAlive() ? hero : pickSmartEnemyTarget(player, game.filterPlayer(t => t !== player && t.side !== player.side && t.isAlive()));
 			if (!hs.length || !target?.isAlive()) return;
 			player.storage.fh_npc_qh_round = game.roundNumber || 1;
@@ -328,7 +328,7 @@ export const npcSkills = {
 		trigger: { player: "phaseJieshuBegin" },
 		filter: (_e, p) => game.hasPlayer(t => t !== p && t.side !== p.side && t.isAlive()) && p.storage.fh_relic_th_r !== (game.roundNumber || 1) && (game.roundNumber || 1) % 2 === 0,
 		async content(_e, _t, player) {
-			const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+			const hero = getBattleHero();
 			const target = hero && hero !== player && hero.side !== player.side && hero.isAlive() ? hero : pickSmartEnemyTarget(player, game.filterPlayer(t => t !== player && t.side !== player.side && t.isAlive()));
 			if (!target?.isAlive()) return;
 			player.storage.fh_relic_th_r = game.roundNumber || 1;
@@ -430,7 +430,7 @@ export const npcSkills = {
 		filter(event, player, name) {
 			if (name === "phaseAfter") return Boolean(player.storage.fh_jy_used);
 			if (name === "damageBegin4") return !player.storage.fh_jy_used && event.num > 0;
-			const hero = game.me?._trueMe || _status.fhPrivate?.owner || game.zhu || game.me;
+			const hero = getBattleHero();
 			const opp = hero && hero !== player && hero.side !== player.side && hero.isAlive() ? hero : pickSmartEnemyTarget(player, game.filterPlayer(t => t !== player && t.side !== player.side && t.isAlive()));
 			return Boolean(opp && player.countCards("h") < opp.countCards("h"));
 		},

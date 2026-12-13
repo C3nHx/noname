@@ -2,7 +2,7 @@
 // 严格遵循 Async Content、Player 对象参数、乐舞套概率加成与本体技能优先复用
 import { lib, game, ui, get, _status } from "noname";
 import { getActiveSetSkillCount, getEffectiveProb, pickOne, randInt, resolveSkillId, rollProb } from "../core/helpers.js";
-import { getPrivatePileState, takeSpecificPrivateCard } from "./privatePile.js";
+import { getPrivatePileState, isCardInPrivatePile, takeSpecificPrivateCard } from "./privatePile.js";
 import { claimDiscardedCards, cleanRevivedPlayerState, hasDamageNature, isLinkedDamage, reduceDamage } from "./damageUtils.js";
 import { markLimitedUsed } from "./setSkills.js";
 
@@ -761,35 +761,22 @@ export const itemSkills = {
 	},
 	fh_pas_nengchen: {
 		charlotte: true,
-		usable: 1,
 		trigger: { player: "useCardAfter" },
 		filter(event, player) {
-			return _status.currentPhase === player && event._fhDealtDamage && event.cards?.length > 0;
+			const phase = event.getParent("phaseUse", true);
+			if (phase?.player !== player || phase._fhNengchenUsed || !event.cards?.some(card => get.position(card, true) === "o")) return false;
+			return game.hasPlayer2(target => target.hasHistory("damage", damage => damage.num > 0 && damage.card === event.card && damage.getParent("useCard", true) === event), true);
 		},
 		async cost(event, trigger, player) {
 			event.result = await player.chooseBool({ prompt: `【孟德新书·能臣】是否收回 ${get.translation(trigger.card)} 并摸 1 张牌？` }).forResult();
 		},
-		async content(_e, trigger, player) {
-			// 仅回收仍位于弃牌堆/私人弃牌堆的牌，防止强抢已被他人【奸雄】等获得的牌
-			const cards = claimDiscardedCards(trigger.cards);
-			if (cards.length) {
-				await player.gain({ cards, animate: "gain2" });
-			}
+		async content(event, trigger, player) {
+			// useCardAfter 时尚未执行 orderingDiscard，已被【奸雄】等取走的牌不可收回。
+			const cards = trigger.cards.filter(card => get.position(card, true) === "o");
+			if (!cards.length) return;
+			trigger.getParent("phaseUse")._fhNengchenUsed = true;
+			await player.gain({ cards, animate: "gain2" });
 			await player.draw(1);
-		},
-		group: "fh_pas_nengchen_track",
-		subSkill: {
-			track: {
-				charlotte: true,
-				forced: true,
-				silent: true,
-				trigger: { source: "damageSource" },
-				filter: e => e.num > 0,
-				async content(_e, trigger) {
-					const p = trigger.getParent("useCard");
-					if (p) p._fhDealtDamage = true;
-				},
-			},
 		},
 	},
 	fh_pas_qingshe: {
@@ -1174,7 +1161,7 @@ export const itemSkills = {
 				})
 				.forResult();
 			if (res?.bool && res.links?.length) {
-				const chosen = res.links.filter(c => takeSpecificPrivateCard(c));
+				const chosen = res.links.filter(isCardInPrivatePile);
 				if (chosen.length) await player.gain({ cards: chosen, animate: "gain2" });
 			}
 		},

@@ -2026,11 +2026,12 @@ const skills = {
   },
   //手杀丁尚涴
   mbzhaofu: {
-    audio: 2,
+    audio: 4,
+    logAudio: (index) => typeof index == "number" ? `mbzhaofu${index}.mp3` : 2,
     enable: "chooseToUse",
     usable: 1,
-    basicList: ["sha", "shan", "jiu", "tao"],
-    derivation: ["sha", "shan", "jiu", "tao"].map((i) => "mbzhaofu_" + i),
+    basicList: ["sha", "shan", "tao", "jiu"],
+    derivation: ["sha", "shan", "tao", "jiu"].map((i) => "mbzhaofu_" + i),
     getList(event, player) {
       const list = lib.inpile_nature.slice(0);
       list.unshift(null);
@@ -2045,7 +2046,7 @@ const skills = {
       return vcards;
     },
     filter(event, player) {
-      if (player.countCards("h") != player.countDiscardableCards(player, "h") || !player.countCards("h")) {
+      if (player.countCards("h") != player.countDiscardableCards(player, "h") || !player.hasCards("h")) {
         return false;
       }
       return get.info("mbzhaofu").getList(event, player).length;
@@ -2080,11 +2081,12 @@ const skills = {
           },
           log: false,
           async precontent(event, trigger, player2) {
-            player2.logSkill("mbzhaofu");
-            event.result.cards = [];
             const cards2 = player2.getCards("h"), name = event.result.card.name;
+            event.result.cards = [];
+            const num = get.info("mbzhaofu").basicList.indexOf(name) + 1;
+            player2.logSkill("mbzhaofu", null, null, null, [num]);
             await player2.modedDiscard({ cards: cards2 });
-            if (cards2.length == get.info("mbzhaofu").basicList.indexOf(name) + 1 && game.hasPlayer((current) => player2 !== current)) {
+            if (cards2.length == num && game.hasPlayer((current) => player2 !== current)) {
               const result = await player2.chooseTarget({
                 prompt: get.prompt("mbzhaofu"),
                 prompt2: "你可以令一名其他角色获得照抚·" + get.translation(name),
@@ -2132,9 +2134,7 @@ const skills = {
         }
       }
     },
-    subSkill: {
-      backup: {}
-    }
+    subSkill: { backup: {} }
   },
   mbzhaofu_sha: {
     enable: "chooseToUse",
@@ -2189,7 +2189,8 @@ const skills = {
     onremove(player, skill) {
       player.removeSkill(skill + "_first");
     },
-    audio: 2,
+    audio: 6,
+    logAudio: () => ["mbqiliu3.mp3", "mbqiliu4.mp3"],
     trigger: { player: "useCardAfter" },
     filter(event, player, name) {
       return event.card.name == "tao" && player != _status.currentPhase && event.targets?.some((target) => target != player);
@@ -2207,6 +2208,7 @@ const skills = {
     subSkill: {
       draw: {
         audio: "mbqiliu",
+        logAudio: () => 2,
         trigger: {
           player: "loseAfter",
           global: ["equipAfter", "addJudgeAfter", "gainAfter", "loseAsyncAfter", "addToExpansionAfter"]
@@ -2218,17 +2220,11 @@ const skills = {
           if (player.getRoundHistory("custom", (evt) => evt.mbqiliu).map((evt) => evt.mbqiliu).indexOf(event.getParent(2)) != 0) {
             return false;
           }
-          const num = player.actionHistory.filter((evt) => {
-            return evt.isMe && !evt.isSkipped;
-          }).length - (player == _status.currentPhase ? 1 : 0);
-          return num > 0;
+          return true;
         },
         forced: true,
         async content(event, trigger, player) {
-          const num = player.actionHistory.filter((evt) => {
-            return evt.isMe && !evt.isSkipped;
-          }).length - (player == _status.currentPhase ? 1 : 0);
-          await player.draw({ num });
+          await player.draw();
         }
       },
       first: {
@@ -2258,6 +2254,7 @@ const skills = {
       },
       effect: {
         audio: "mbqiliu",
+        logAudio: () => ["mbqiliu5.mp3", "mbqiliu6.mp3"],
         charlotte: true,
         forced: true,
         onremove: true,
@@ -2375,7 +2372,7 @@ const skills = {
       content(storage = [0, 0]) {
         let str = `<li>使用牌数：${storage[0]}/2`;
         if (storage[1] > 0) {
-          str += `<li>本回合蓄力点最大值：${storage[1]}`;
+          str += `<li>本回合蓄力值最大值：${storage[1]}`;
         }
         return str;
       }
@@ -2387,7 +2384,7 @@ const skills = {
         const targets = game.filterPlayer((current) => current.countCharge(true));
         if (targets.length) {
           const result = targets.length > 1 ? await player.chooseTarget({
-            prompt: "进趋：令一名有蓄力技的角色获得1点蓄力点",
+            prompt: "进趋：令一名有蓄力技的角色获得1点蓄力值",
             forced: true,
             filterTarget(card, player2, target) {
               return get.event().targets?.includes(target);
@@ -12241,10 +12238,10 @@ const skills = {
               const event = get.event();
               if (event.name === "chooseToUse" && event.type === "wuxie") {
                 const { respondTo } = event;
-                if (!respondTo) {
+                if (!respondTo || !respondTo[0]) {
                   return;
                 }
-                if (respondTo[1].hasSkill("mbfunan") && get.attitude(event.player, respondTo[0]) < 0) {
+                if (respondTo[0].hasSkill("mbfunan") && get.attitude(event.player, respondTo[0]) < 0) {
                   return 0;
                 }
               } else if (event.name === "juedou") {
@@ -32870,7 +32867,7 @@ const translates = {
   mb_dingshangwan: "手杀丁尚涴",
   mb_dingshangwan_prefix: "手杀",
   mbzhaofu: "照抚",
-  mbzhaofu_info: "每回合限一次，你可弃置所有手牌视为使用一张：1.任意【杀】；2.【闪】；3.【酒】；4.【桃】。若你因此恰好弃置了序号数张牌，你可令一名其他角色获得一个对应效果的【照抚】，且其发动后或其回合结束时失去对应效果的【照抚】。",
+  mbzhaofu_info: "每回合限一次，你可弃置所有手牌视为使用一张：1.任意【杀】；2.【闪】；3.【桃】；4.【酒】。若你因此恰好弃置了序号数张牌，你可令一名其他角色获得一个对应效果的【照抚】，且其发动后或其回合结束时失去对应效果的【照抚】。",
   mbzhaofu_sha: "照抚",
   mbzhaofu_sha_info: "每回合限一次，你可弃置所有手牌视为使用一张【杀】。发动后或你的回合结束时失去该技能。",
   mbzhaofu_shan: "照抚",
@@ -32880,13 +32877,13 @@ const translates = {
   mbzhaofu_tao: "照抚",
   mbzhaofu_tao_info: "每回合限一次，你可弃置所有手牌视为使用一张【桃】。发动后或你的回合结束时失去该技能。",
   mbqiliu: "泣留",
-  mbqiliu_info: `锁定技，当你每轮首次因${get.poptip("mbzhaofu")}失去所有手牌后，你摸X张牌（X为你已执行过的回合数）；当你于回合外对其他角色使用【桃】后，防止其本回合受到的下一次伤害。若其因此防止了伤害，此技能本轮失效。`,
+  mbqiliu_info: `锁定技，当你每轮首次因${get.poptip("mbzhaofu")}失去所有手牌后，你摸一张牌；当你于回合外对其他角色使用【桃】后，防止其本回合受到的下一次伤害。若其因此防止了伤害，此技能本轮失效。`,
   re_wangji: "手杀界王基",
   re_wangji_prefix: "手杀界",
   reqizhi: "奇制",
-  reqizhi_info: "蓄力技（1/2），出牌阶段每名角色限一次，你可以消耗1点蓄力点令一名角色摸两张牌，然后本阶段你使用基本牌或普通锦囊牌指定目标后，你依次观看本阶段因此摸牌的角色的手牌并弃置其一张牌。",
+  reqizhi_info: "蓄力技（1/2），出牌阶段每名角色限一次，你可以消耗1点蓄力值令一名角色摸两张牌，然后本阶段你使用基本牌或普通锦囊牌指定目标后，你依次观看本阶段因此摸牌的角色的手牌并弃置其一张牌。",
   rejinqu: "进趋",
-  rejinqu_info: "锁定技，你每于回合内使用两张基本牌或普通锦囊牌后，你令一名拥有蓄力技的角色获得1点蓄力点；结束阶段，你摸X张牌（X为本回合你蓄力点点数存在过的最高值）。",
+  rejinqu_info: "锁定技，你每于回合内使用两张基本牌或普通锦囊牌后，你令一名拥有蓄力技的角色获得1点蓄力值；结束阶段，你摸X张牌（X为本回合你蓄力值点数存在过的最高值）。",
   zhuji: "朱绩",
   potjiezhu: "竭逐",
   potjiezhu_info: "每回合限一次，你可将手牌弃置至最接近的唯一值，视为使用一张指定至多X名角色为目标，无距离限制的普通【杀】（X为弃置牌数）。此【杀】结算后，若此【杀】目标数为X且对所有目标造成伤害，你将手牌摸至最接近的唯一值。",
@@ -34568,6 +34565,17 @@ const dynamicTranslates = {
 };
 const perfectPairs = {};
 const voices = {
+  "#mbzhaofu1": "子修唤我为母，吾必终生以骨肉待之。",
+  "#mbzhaofu2": "数载养育之情，虽非己出，然更胜骨肉。",
+  "#mbzhaofu3": "母子连心，此情更应相印。",
+  "#mbzhaofu4": "吾儿若如春苗，吾当为春煦照之。",
+  "#mbqiliu1": "吾儿枯骨犹在淯水，汝有何颜面率军独还？",
+  "#mbqiliu2": "天何不杀汝，反杀吾儿？",
+  "#mbqiliu3": "吾儿命贱，岂堪比汝一夜春宵？",
+  "#mbqiliu4": "为尽云雨之欢而失一子，曹公真丈夫也！",
+  "#mbqiliu5": "痛贯心扉，吾恨不能替吾儿一死！",
+  "#mbqiliu6": "若吾在场，必救吾儿出围！",
+  "#mb_dingshangwan:die": "曹孟德，你我死不相见。",
   "#reqizhi1": "今非缓成之功，当先夺争城之利也。",
   "#reqizhi2": "先发有夺民之望，此用兵之势也！",
   "#reqizhi3": "将有专擅之权，方能临机制胜。",

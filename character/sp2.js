@@ -4,7 +4,9 @@ const characters = {
     sex: "male",
     group: "wu",
     hp: 3,
-    skills: ["starzunjian", "starhongya"]
+    skills: ["starzunjian", "starhongya"],
+    names: "诸葛|瑾",
+    clans: ["琅琊诸葛氏"]
   },
   star_dongyun: {
     sex: "male",
@@ -764,22 +766,10 @@ const skills = {
       if (num > 0) {
         await target.draw({ num });
       }
-      if (target.isMaxHandcard(true) && target != player) {
-        await target.chooseToGive({ target: player, selectCard: [1, 2], position: "h", prompt: `尊谏：你可以交给${get.translation(player)}至多两张手牌` });
-      }
-      if (target.isMinHp(true) && target.isDamaged()) {
-        const result = await player.chooseBool({
-          prompt: `尊谏：是否令${get.translation(target)}回复一点体力`,
-          ai() {
-            const { player: player2, target: target2 } = get.event();
-            if (get.attitude(player2, target2) > 0) {
-              return 1;
-            }
-            return 0;
-          }
-        }).set("target", target).forResult();
-        if (result?.bool) {
-          await target.recover();
+      if (target.isMaxHandcard(true)) {
+        player.tempBanSkill(event.name);
+        if (target != player) {
+          await target.chooseToGive({ target: player, selectCard: [1, 2], position: "h", prompt: `尊谏：你可以交给${get.translation(player)}至多两张手牌` });
         }
       }
     },
@@ -806,7 +796,7 @@ const skills = {
     filter(event, player) {
       return player.hasCards("h") && player != event.player && typeof get.number(event.card) == "number";
     },
-    usable: 2,
+    usable: 1,
     async cost(event, trigger, player) {
       const num = get.number(trigger.card);
       event.result = await player.chooseCard({
@@ -7958,6 +7948,7 @@ const skills = {
       storage += num;
       target.setStorage(effect, storage, true);
       target.addSkill(effect);
+      target.markSkill(effect);
       await game.delayx();
     },
     subSkill: {
@@ -16644,9 +16635,9 @@ const translates = {
   star_zhugejin: "星诸葛瑾",
   star_zhugejin_prefix: "星",
   starzunjian: "尊谏",
-  starzunjian_info: "出牌阶段每种花色限一次，你可以弃置一种花色的所有手牌并令一名角色摸X张牌（X为你手牌中缺少的花色数），然后若其手牌数为全场唯一最多，其可以交给你至多两张手牌；若其体力值全场唯一最少，你可令其回复一点体力。",
+  starzunjian_info: "出牌阶段每种花色限一次，你可以弃置一种花色的所有手牌并令一名角色摸X张牌（X为你手牌中缺少的花色数），然后若其手牌数为全场唯一最多，此技能本回合失效且其可以交给你至多两张手牌。",
   starhongya: "弘雅",
-  starhongya_info: "每回合限两次，当你成为其他角色使用牌的目标时，你可以重铸一张比其使用的牌点数更大的手牌令其使用的牌对你无效；若你重铸的牌点数为你手牌中点数最大的牌，则你额外摸X张牌（X为你手牌中缺少的花色数）。",
+  starhongya_info: "每回合限一次，当你成为其他角色使用牌的目标时，你可以重铸一张比其使用的牌点数更大的手牌令其使用的牌对你无效；若你重铸的牌点数为你手牌中点数最大的牌，则你摸X张牌（X为你手牌中缺少的花色数）。",
   star_dongyun: "星董允",
   star_dongyun_prefix: "星",
   starzhengting: "正听",
@@ -17579,6 +17570,11 @@ const dynamicTranslates = {
 };
 const perfectPairs = {};
 const voices = {
+  "#starzunjian1": "为长者讳，不亦不愠不知之士乎？",
+  "#starzunjian2": "为尊者谏，不亦远朋来谒之乐乎？",
+  "#starhongya1": "以德化人者，德立而人心归。",
+  "#starhongya2": "以力服人者，力竭而人不服。",
+  "#star_zhugejin:die": "吾忽忆，琅琊旧园。",
   "#starbishi1": "臣面冷，不敢忘彼时先帝遗命。",
   "#starbishi2": "臣言厉，不忍将汉家山河付水流。",
   "#starzhengting1": "沉溺声色，汉室何日可兴！",

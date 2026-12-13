@@ -60,9 +60,7 @@ const characters = {
     sex: "male",
     group: "wu",
     hp: 4,
-    skills: ["oldanshou"],
-    img: "image/character/re_zhuran.jpg",
-    dieAudios: ["re_zhuran"]
+    skills: ["oldanshou"]
   },
   ol_zhuhuan: {
     sex: "male",
@@ -692,16 +690,26 @@ const skills = {
         return;
       }
       const hs = target.getCards("h");
-      if (!hs.length) {
-        return;
+      let result;
+      if (hs.length) {
+        result = hs.length == 1 ? { bool: true, cards: hs } : await target.chooseCard({
+          position: "h",
+          forced: true,
+          prompt: `权计：将一张手牌作为“权”置于${get.translation(player)}武将牌上`
+        }).forResult();
+        if (result?.bool && result?.cards?.length) {
+          await player.addToExpansion({ cards: result.cards, source: target, animate: "give", gaintag: [event.name] });
+        }
       }
-      const result = hs.length == 1 ? { bool: true, cards: hs } : await target.chooseCard({
-        position: "h",
-        forced: true,
-        prompt: `权计：将一张牌作为“权”置于${get.translation(player)}武将牌上`
-      }).forResult();
-      if (result?.bool && result?.cards?.length) {
-        await player.addToExpansion({ cards: result.cards, source: target, animate: "give", gaintag: [event.name] });
+      if (player.isMaxHandcard() && player.hasCards("h")) {
+        result = await player.chooseCard({
+          position: "h",
+          forced: true,
+          prompt: `权计：将一张手牌作为“权”置于武将牌上`
+        }).forResult();
+        if (result?.bool && result?.cards?.length) {
+          await player.addToExpansion({ cards: result.cards, source: player, animate: "give", gaintag: [event.name] });
+        }
       }
     },
     intro: {
@@ -755,9 +763,7 @@ const skills = {
     animationColor: "thunder",
     audio: 2,
     juexingji: true,
-    trigger: {
-      global: "phaseZhunbeiBegin"
-    },
+    trigger: { global: "phaseZhunbeiBegin" },
     forced: true,
     derivation: "olpaiyi",
     filter(event, player) {
@@ -779,9 +785,7 @@ const skills = {
       await player.loseMaxHp();
       await player.addSkills("olpaiyi");
     },
-    ai: {
-      combo: "olquanji"
-    }
+    ai: { combo: "olquanji" }
   },
   olpaiyi: {
     enable: "phaseUse",
@@ -790,11 +794,16 @@ const skills = {
       return player.hasSkill("olpaiyi_twice") ? 2 : 1;
     },
     filter(event, player) {
-      return player.countExpansions("olquanji") > 0;
+      return player.hasExpansions("olquanji");
     },
     chooseButton: {
       dialog(event, player) {
         return ui.create.dialog("排异", player.getExpansions("olquanji"), "hidden");
+      },
+      select() {
+        const player = get.player();
+        const num = Math.ceil(player.countExpansions("olquanji") / 2);
+        return num;
       },
       backup(links, player) {
         return {
@@ -804,7 +813,7 @@ const skills = {
             return false;
           },
           selectCard: -1,
-          card: links[0],
+          cards: links,
           delay: false,
           content: lib.skill.olpaiyi.contentx,
           ai: {
@@ -829,8 +838,8 @@ const skills = {
     },
     async contentx(event, trigger, player) {
       const { target } = event;
-      const card = lib.skill.olpaiyi_backup.card;
-      await player.loseToDiscardpile(card);
+      const cards2 = lib.skill.olpaiyi_backup.cards;
+      await player.loseToDiscardpile(cards2);
       const result = await player.chooseControl({
         prompt: `权计：令${get.translation(target)}摸两张牌或对其造成一点伤害`,
         controls: ["摸牌", "伤害"],
@@ -1664,8 +1673,7 @@ const skills = {
   },
   //界刘封
   olxiansi: {
-    audio: 4,
-    logAudio: () => 2,
+    audio: 2,
     trigger: { player: "phaseZhunbeiBegin" },
     filter(event, player) {
       return game.hasPlayer((current) => current.hasCards("he"));
@@ -1740,14 +1748,10 @@ const skills = {
       content: "expansion",
       markcount: "expansion"
     },
-    ai: {
-      threaten: 2
-    },
+    ai: { threaten: 2 },
     subSkill: {
       x: {},
       sha: {
-        audio: "olxiansi",
-        logAudio: () => ["olxiansi3.mp3", "olxiansi4.mp3"],
         enable: "chooseToUse",
         viewAs: {
           name: "sha",
@@ -2404,7 +2408,7 @@ const skills = {
   },
   //OL界朱然 by WeiqiaoCode
   oldanshou: {
-    audio: "xindanshou",
+    audio: 2,
     enable: "phaseUse",
     filter(event, player) {
       return player.hasCards("he") && lib.skill.oldanshou.getChoices(player).length > 0;
@@ -15428,13 +15432,13 @@ const skills = {
 };
 const translates = {
   ol_zhonghui: "OL界钟会",
-  ol_zhonghui_prefix: "OL|界",
+  ol_zhonghui_prefix: "OL界",
   olquanji: "权计",
-  olquanji_info: "当你造成或受到1点伤害后，你可以摸一张牌，然后令当前回合角色将一张手牌置于你的武将牌上，称为“权”。你每有一张“权”，你的手牌上限便+1。",
+  olquanji_info: "当你造成或受到1点伤害后，你可以摸一张牌，然后令当前回合角色将一张手牌置于你的武将牌上，称为“权”。然后若你的手牌数最多，你将一张手牌置为“权”。你每有一张“权”，你的手牌上限便+1。",
   olzili: "自立",
   olzili_info: `觉醒技，每个准备阶段，若你“权”的数里大于等于3，你回复1点体力或摸两张牌，然后减少1点体力上限，获得${get.poptip("olpaiyi")}。`,
   olpaiyi: "排异",
-  olpaiyi_info: "出牌阶段限一次，你可以移去一张“权”，指定一名角色并选择：1.其摸两张牌；2.你对其造成1点伤害。然后若其手牌数大于你，执行另一项，本阶段此技能改为限两次。",
+  olpaiyi_info: "出牌阶段限一次，你可以移去半数“权”（向上取整），指定一名角色并选择：1.其摸两张牌；2.你对其造成1点伤害。然后若其手牌数大于你，执行另一项，本阶段此技能改为限两次。",
   ol_shen_huangzhong: "OL神黄忠",
   ol_shen_huangzhong_prefix: "OL神",
   shenyu: "神御",
@@ -16179,6 +16183,18 @@ const dynamicTranslates = {
   }
 };
 const voices = {
+  "#olquanji1": "矛戟参列于心，才理精秀于权。",
+  "#olquanji2": "身兼通达之资，能施卓谲之策。",
+  "#olzili1": "临蜀道之巍巍，方知往者之可追。",
+  "#olzili2": "深鉴之下，履效陈王之途，立命高帝之业。 ",
+  "#olpaiyi1": "群鸱环腐鼠，警鹤独高吟。",
+  "#olpaiyi2": "艾孛傲如斯，该槛车禽收。",
+  "#ol_zhonghui:die": "弓藏犬烹，我有何罪……",
+  "#olxiansi1": "势成骑虎，唯有勉力！",
+  "#olxiansi2": "既临嫌疑之地，大丈夫当有所作为！",
+  "#olqinling1": "摆尾摇风之人，也配加此礼仪？",
+  "#olqinling2": "大军侵凌之处，贼众望风披靡。",
+  "#ol_liufeng:die": "唉……寄身舅氏，终罹此难。",
   "#olsbguqu1": "大江洪流，皆激荡曲中。",
   "#olsbguqu2": "琴之不调，愧天下之音。",
   "#olsbzuifeng1": "慰平生兮吾将醉，吾将醉兮发狂吟！",
@@ -16231,7 +16247,6 @@ const voices = {
   "#oljieyong1": "杀！杀！杀！",
   "#oljieyong2": "退！退！退！",
   "#ol_guanping:die": "父亲……",
-  "#ol_zhuran:die": "义封一生不负国家！",
   "#olzhuohun1": "炼狱灼魂虽痛，不及丧兄之痛！",
   "#olzhuohun2": "前方游魂，可曾见过红面长髯之人！",
   "#olzhuohun3": "既已身堕在此，再无退路！",

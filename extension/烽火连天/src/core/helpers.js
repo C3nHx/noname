@@ -1,11 +1,16 @@
 // 通用工具：武将/卡牌/技能安全解析、套装与概率加成计算（大饼 / 乐舞套）
-import { lib, get } from "noname";
+import { lib, game, get, _status } from "noname";
 import { BANNED_GENERAL_NAMES, INITIAL_EXCLUDED_GENERAL_NAMES, PUYUAN_WEAPON_NAMES, QUALITY_META, RARE_CARD_NAMES, ZHULU_CARD_NAMES } from "../constants.js";
 import { SETS } from "../data/sets.js";
 import { ITEM_MAP, ITEMS } from "../data/items.js";
 import { EXTRA_POOL, MOUNT_POOL, PUYUAN_POOL, STANDARD_POOL, ZHULU_POOL } from "../data/decks.js";
 import { getExtConfig } from "./storage.js";
 import { getPortraitArtUrl } from "../ui/art.js";
+
+/** 临时控敌会切换 game.me，战斗主将仍是本场私人牌堆的持有者。 */
+export function getBattleHero() {
+	return _status.fhPrivate?.owner || game.zhu || game.me?._trueMe || game.me;
+}
 
 export function randInt(min, max) {
 	return Math.floor(Math.random() * (max - min + 1)) + min;

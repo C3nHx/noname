@@ -10781,17 +10781,19 @@ const skills = {
     }
   },
   dcsbzhubo: {
+    audio: 2,
     usable: 1,
-    trigger: {
-      global: ["damageBegin1", "damageBegin3"]
-    },
+    trigger: { global: ["damageBegin1", "damageBegin3"] },
     filter(event, player, name) {
       const target = name === "damageBegin1" ? event.source : event.player;
       if (!target?.isIn() || target.isPhaseUsing()) {
         return false;
       }
       const { awaken1, awaken2 } = player.getStorage("dcsbzhubo", {});
-      return awaken2 && target === player || awaken1 && name === "damageBegin3" || name === "damageBegin1";
+      if (awaken2) {
+        return target === player;
+      }
+      return name === (awaken1 ? "damageBegin3" : "damageBegin1");
     },
     logTarget(event, player, name) {
       return name === "damageBegin1" ? event.source : event.player;
@@ -10836,12 +10838,11 @@ const skills = {
     }
   },
   dcsbqijue: {
+    audio: 2,
     limited: true,
     skillAnimation: true,
     animationColor: "gray",
-    trigger: {
-      global: "dying"
-    },
+    trigger: { global: "dying" },
     check(event, player) {
       return get.attitude(player, event.player) > 0;
     },
@@ -11567,7 +11568,7 @@ const skills = {
           if (card.hasGaintag("dcsbguyi_tag")) {
             return 10 - get.value(card);
           }
-          if (ui.selected.cards?.length < 3) {
+          if (ui.selected.cards?.length < 2) {
             return 7 - get.value(card);
           }
           return 0;
@@ -11641,11 +11642,13 @@ const skills = {
         audioname: ["dc_sb_zhugeliang_shadow"],
         intro: {
           content(storage, player) {
+            let str = `<li>已移除过：${get.translation(player.getStorage("dcsbjingmou_mark2"))}`;
             if (player.isUnderControl(true)) {
-              return `已记录：${get.translation(storage)}`;
+              str += `<li>已记录：${get.translation(storage)}`;
             } else {
-              return `已记录${storage?.length || 0}个花色或类型数`;
+              str += `<li>已记录${storage?.length || 0}个花色或类型数`;
             }
+            return str;
           }
         },
         trigger: { global: "useCard" },
@@ -11656,6 +11659,7 @@ const skills = {
         async content(event, trigger, player) {
           const links = [get.type2(trigger.card), get.suit(trigger.card)].filter((link) => player.getStorage(event.name).includes(link));
           player.unmarkAuto(event.name, links);
+          player.markSkill(event.name);
           player.addSkill("dcsbjingmou_mark2");
           player.markAuto("dcsbjingmou_mark2", links);
           if (player.getStorage("dcsbjingmou_mark2").length >= 7) {
@@ -11699,8 +11703,15 @@ const skills = {
               trigger.targets.length = 0;
               trigger.all_excluded = true;
               const cards2 = get.cards(1);
+              const str = `<div class="text center">${get.translation(player)}发动了〖${get.translation(event.name)}〗</div>`;
+              const videoId = lib.status.videoId++;
+              game.addVideo("cardDialog", null, [str, get.cardsInfo(cards2), videoId]);
+              game.broadcastAll("createDialog", videoId, str, cards2);
               await game.cardsDiscard(cards2);
               game.log(player, "弃置了", cards2, "#g（源自牌堆）");
+              await game.delay(2);
+              game.addVideo("cardDialog", null, videoId);
+              game.broadcastAll("closeDialog", videoId);
               if (get.suit(trigger.card) === get.suit(cards2[0])) {
                 await trigger.player.damage("fire");
               }
@@ -29236,7 +29247,7 @@ const skills = {
   twodcspshichou: {
     mod: {
       cardUsable(card, player) {
-        if (get.name(card, player) === "sha" && get.event().skill === "twodcspshichou") {
+        if (get.name(card, player) === "sha" && card.storage?.twodcspshichou) {
           return Infinity;
         }
       }
@@ -29244,7 +29255,8 @@ const skills = {
     audio: "ol_shichou",
     enable: "phaseUse",
     viewAs: {
-      name: "sha"
+      name: "sha",
+      storage: { twodcspshichou: true }
     },
     position: "hes",
     viewAsFilter(player) {
@@ -52066,10 +52078,9 @@ const skills = {
     }
   },
   guanchong: {
+    audio: 2,
     locked: true,
-    trigger: {
-      global: ["gainEnd", "loseAsyncEnd"]
-    },
+    trigger: { global: ["gainEnd", "loseAsyncEnd"] },
     usable: 1,
     filter(event, player) {
       const evt = event.getParent("phaseDraw");
@@ -52125,11 +52136,7 @@ const skills = {
           forced: true
         });
       } else {
-        const card = get.cardPile((card2) => get.type2(card2) === type, void 0, "random");
-        if (!card) {
-          return;
-        }
-        await player.gain([card], "gain2");
+        await player.draw();
       }
       player.addMark("guanchong", 1, false);
     },
@@ -52140,18 +52147,15 @@ const skills = {
         }
       }
     },
-    intro: {
-      content: "手牌点数+#"
-    }
+    intro: { content: "手牌点数+#" }
   },
   chanchu: {
-    trigger: {
-      player: "phaseBegin"
-    },
+    audio: 2,
+    trigger: { player: "phaseBegin" },
     forced: true,
     async content(event, trigger, player) {
       const targets = game.filterPlayer().sortBySeat();
-      const result = await player.chooseCardOL(targets, "he", true, "谗黜：选择弃置一张牌", (card, player2) => {
+      const result = await player.chooseCardOL(targets, "h", true, "谗黜：选择弃置一张手牌", (card, player2) => {
         return lib.filter.cardDiscardable(card, player2, "chanchu");
       }).set("ai", get.unuseful).forResult();
       const lose_list = [];
@@ -52167,7 +52171,7 @@ const skills = {
       await game.loseAsync({ lose_list }).setContent("discardMultiple");
       let count = 0;
       const target_group = [[], []];
-      const cards2 = [];
+      let cards2 = [];
       for (const [target, [card]] of lose_list) {
         if (!card) {
           continue;
@@ -52175,7 +52179,7 @@ const skills = {
         cards2.push(card);
         const result2 = await target.chooseControl({
           controls: ["支持", "反对"],
-          prompt: `是否支持${get.translation(player)}`,
+          prompt: `谗黜：是否支持${get.translation(player)}`,
           choice: get.attitude(target, player) > 0 ? 0 : 1
         }).forResult();
         target_group[result2.index].push(target);
@@ -52192,21 +52196,24 @@ const skills = {
         game.log(target_group[1], "选择反对");
       }
       await game.delayx(1);
-      if (count < 0) {
+      if (count <= 0) {
         await player.loseHp();
-        await player.gain(cards2.filterInD("d"), "gain2");
+        cards2 = cards2.filterInD("d");
+        if (cards2.length) {
+          await player.gain(cards2.filter((card) => !cards2.some((cardx) => get.number(cardx) > get.number(card))), "gain2");
+        }
       } else {
         const result3 = await player.chooseTarget({
-          prompt: "请选择任意名其他角色",
-          prompt2: "令任意名其他角色失去1点体力并随机获得这些角色各1张牌",
-          selectTarget: [0, game.countPlayer((current) => current !== player)],
-          filterTarget: (_, player2, target) => player2 !== target,
+          prompt: "谗黜",
+          prompt2: "令至多三名其他角色失去1点体力并随机获得这些角色各一张手牌",
+          selectTarget: [0, 3],
+          filterTarget: lib.filter.notMe,
           ai: (target) => -get.attitude2(target),
           forced: true
         }).forResult();
         for (const target of result3.targets.sortBySeat()) {
           await target.loseHp();
-          const hes = target.getGainableCards(player, "he");
+          const hes = target.getGainableCards(player, "h");
           if (hes.length) {
             const cards3 = hes.randomGets(1);
             await player.gain(cards3, target, "bySelf");
@@ -52232,13 +52239,13 @@ const translates = {
   dcjuexun_info: `每回合限一次，你失去手牌后，若手牌数不为全场最多，你可重置${get.poptip("dcranlv")}，然后可对自己造成1点火焰伤害，若你的体力值为全场不为全场最多，你令处于横置状态的其他角色下次受到属性伤害+1。`,
   luwenyi: "陆文漪",
   dccaiyun: "才韵",
-  dccaiyun_info: "出牌阶段限一次，你可选择一名其他角色并指定一种牌的类型，你与其各从牌堆随机获得1张该类型的牌，然后直到你的下个回合开始，你与其使用该类型的牌时，从牌堆随机获得2张与使用的牌类型不同的牌（每人至多两次）。",
+  dccaiyun_info: "出牌阶段限一次，你可选择一名其他角色并指定一种牌的类型，你与其各从牌堆随机获得一张该类型的牌，然后直到你的下个回合开始，你与其使用该类型的牌时，从牌堆随机获得两张与使用的牌类型不同的牌（每人至多两次）。",
   dcqieyan: "怯言",
-  dcqieyan_info: "锁定技，你不能响应与你距离为1的角色使用的牌。其他角色使用牌（延时锦囊除外）指定你为目标结算完毕后，本回合其与你计算距离+1，若你因此脱离其攻击范围，你回复1点体力并摸2张牌。",
+  dcqieyan_info: "锁定技，你不能响应与你距离为1的角色使用的牌。其他角色使用牌（延时锦囊除外）指定你为目标结算完毕后，本回合其与你计算距离+1，若你因此脱离其攻击范围，你回复1点体力并摸两张牌。",
   dc_sb_chengpu: "新杀谋程普",
   dc_sb_chengpu_prefix: "新杀谋",
   dcsbjianwei: "坚卫",
-  dcsbjianwei_info: "锁定技，你的起始手牌数+4；摸牌阶段，若你手牌数小于2，你多摸4张牌。",
+  dcsbjianwei_info: "锁定技，你的起始手牌数+4；摸牌阶段，若你手牌数小于2，你多摸四张牌。",
   dcsbjuzhan: "举战",
   dcsbjuzhan_info: "每回合限一次，①你使用【杀】或普通锦囊牌指定目标后，若你的手牌数不小于体力值，你可以弃置一张手牌令此牌额外结算一次；②其他角色对你使用的【杀】或普通锦囊牌结算完成后，若你的手牌数不大于体力值，你可以将一张手牌当同样的牌对该角色使用。",
   dc_sb_weiguan: "新杀谋卫瓘",
@@ -52268,7 +52275,7 @@ const translates = {
   dc_sb_zhonghui: "新杀谋钟会",
   dc_sb_zhonghui_prefix: "新杀谋",
   dcsbjinglian: "精练",
-  dcsbjinglian_info: "每个回合结束时，若你本回合至少失去过两张牌，则你可以摸三张牌。若摸的牌里有装备牌或多目标锦囊牌，则你可弃置之并对等量名其他角色各造成1点伤害。",
+  dcsbjinglian_info: "每个回合结束时，若你本回合至少失去过两张牌，则你可以摸三张牌。若摸的牌里有装备牌或多目标锦囊牌，则你可弃置之并对至多等量名其他角色各造成1点伤害。",
   dcsbxieshu: "挟术",
   dcsbxieshu_info: "每回合限一次，你使用牌指定其他角色为目标后，你可令此牌对其中一个目标无效并获得其一张牌。",
   dcsbzongzi: "纵恣",
@@ -53636,9 +53643,9 @@ const translates = {
   dcczchouxi_info: "限定技，出牌阶段或受到伤害后，你可视为使用一张牌名字数至多为X的伤害牌（X为本轮此技能使用的次数），此牌可额外选择任意名本轮对你造成过伤害的角色为目标。当你弃置手牌时，若弃置手牌数大于等于当前你剩余手牌数，此技能视为未发动过。",
   sunhe: "孙和",
   guanchong: "冠宠",
-  guanchong_info: "每回合限一次，其他角色在摸牌阶段外单次获得牌数超过1时，你可令其交给你1张指定类型的手牌，若其没有此类型的手牌，你从牌堆或弃牌堆随机获得1张此类型的牌。你因此技能获得牌后所有手牌的点数视为+1。",
+  guanchong_info: "每回合限一次，其他角色在摸牌阶段外单次获得超过一张牌时，你可令其交给你一张指定类型的手牌，若其没有此类型的手牌，你摸一张牌。你因此技能获得牌后所有手牌的点数视为+1。",
   chanchu: "谗黜",
-  chanchu_info: "锁定技，你的回合开始时，你令所有角色各弃置1张牌并选择支持你或反对你，若所有选择反对的角色弃置的牌点数之和大于所有选择支持的角色弃置的牌点数之和，你失去1点体力并获得所有角色因此弃置的牌；否则你令任意名其他角色失去1点体力并随机获得这些角色各1张牌。"
+  chanchu_info: "锁定技，你的回合开始时，你令所有角色各弃置一张手牌并选择支持你或反对你，若所有选择反对的角色弃置的牌点数之和大于等于所有选择支持的角色弃置的牌点数之和，你失去1点体力并获得本回合因此技能弃置的点数最大的牌；否则你令至多三名其他角色失去1点体力并随机获得这些角色各一张手牌。"
 };
 const characterTitles = {
   dc_wangyuanji: "素业谦冲",
@@ -54309,6 +54316,42 @@ const dynamicTranslates = {
   }
 };
 const voices = {
+  "#dccaiyun1": "女，女子无才，非宜家之德。",
+  "#dccaiyun2": "昭、琰之贤在册，当为行止之表。",
+  "#dcqieyan1": "公、公子为何，这般看人家…",
+  "#dcqieyan2": "想汝读过圣贤书，怎的如此轻薄。",
+  "#luwenyi:die": "陆！伯！言！",
+  "#guanchong1": "承父皇厚爱，和惟自省，恐负天恩。",
+  "#guanchong2": "父在上，兄在前，和敢不夙夜惕厉。",
+  "#chanchu1": "我自问无愧于社稷、无愧于君父！",
+  "#chanchu2": "这东宫内外，何处不是他人耳目？",
+  "#sunhe:die": "孙霸！汝不忠不孝不义不仁！",
+  "#dckuipan1": "铁骑卷尘来，百里追亡如刈草！",
+  "#dckuipan2": "恨酒不烈，恨贼不死，恨战不酣！",
+  "#dcningpao1": "吴子吮疽，飞将却水，未闻有驱饥卒死战者。",
+  "#dcningpao2": "诸君同某涉瀚海，某当与诸君共勒石！",
+  "#v_caozhang:die": "擒虎掣象之臂，终有力竭之时。",
+  "#dcsbjianwei1": "半生厮杀，多少雄城易主！",
+  "#dcsbjianwei2": "城无分巨羸，俱是江东门户。",
+  "#dcsbjuzhan1": "江东子弟，岂有畏敌之人！",
+  "#dcsbjuzhan2": "两军交锋，唯勇者得胜！",
+  "#dc_sb_chengpu:die": "身虽老，战不休！",
+  "#dcsbjinglian1": "何为魏阙堂中客？我本司马座上卿！",
+  "#dcsbjinglian2": "晋道之昌将始，会敢不殚精竭虑！",
+  "#dcsbxieshu1": "朝堂如渊，某立崖畔，何敢问高深？",
+  "#dcsbxieshu2": "欲使其亡，先令其狂，而后摧之。",
+  "#dcsbzongzi1": "艾艾言不能顺，功功皆出我谋！",
+  "#dcsbzongzi2": "天下才俊，能及吾者，岂新野牧犊尔！",
+  "#dcsbjinhuo1": "独统大众，功名盖世，不可复为人下！",
+  "#dcsbjinhuo2": "事成，可得天下，事不成，亦不失作刘备也。",
+  "#dc_sb_zhonghui:die": "我谋无恙，实天不助我！",
+  "#dcsbzhubo1": "初为民，后为匪，再从军。",
+  "#dcsbzhubo2": "民生多艰，唯刀口过活尔。",
+  "#dcsbxieshi1": "圣驾在我军中，来人安敢造次！",
+  "#dcsbxieshi2": "天子銮驾在此，尔等敢不奉诏？",
+  "#dcsbqijue1": "当年为贼，今日为将，我知此心已定！",
+  "#dcsbqijue2": "昔日之过，今日之忠，请天鉴之！",
+  "#dc_sb_yangfeng:die": "匹夫不可为大汉忠臣乎？",
   "#dccuxi1": "辽来！辽来！",
   "#dccuxi2": "逍遥津水赤，尽是吴儿血!",
   "#dcranlv1": "蜡泪凝作赤心，蜀地之血未冷。",
