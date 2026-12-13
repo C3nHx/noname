@@ -604,11 +604,23 @@ export function buildEnemySpecs(run, battle, { spiritSnapshot = null, meta = nul
 			},
 		];
 
-		const allyCount = Math.min(4, diffCfg.bossAllyCount[floorIdx]);
+		let specialAllies = realm.specialAllies || [];
+		let allyCount = Math.min(4, diffCfg.bossAllyCount[floorIdx]);
+		if (realm.id === "cimu") {
+			// 两对母子交叉放权。把对象随阵容冻结，避免携带副将或调整先手时错位。
+			const [mother, child] = pickOne(realm.familyPairs);
+			const [liushan] = specialAllies;
+			specialAllies = [
+				{ ...liushan, sleepTarget: mother },
+				{ name: mother, skills: isHighTier ? realm.highBossSkills : [] },
+				{ name: child, skills: liushan.skills, sleepTarget: realm.boss.name },
+			];
+			allyCount = specialAllies.length;
+		}
 		const usedNames = new Set([realm.boss.name]);
 		const allyStartDraw = Math.max(minionStartDraw, Math.floor(extraDraw * 0.55));
 		const allyArmor = run.difficulty === "hard" && run.floor >= 4 ? 1 : 0;
-		for (const sp of realm.specialAllies || []) {
+		for (const sp of specialAllies) {
 			if (specs.length - 1 >= allyCount) break;
 			const prof = resolveRealmNpcProfile(realm, sp.name, sp);
 			const aHp = Math.max(4, Math.round(bossHp * 0.44));
@@ -616,6 +628,7 @@ export function buildEnemySpecs(run, battle, { spiritSnapshot = null, meta = nul
 			specs.push({
 				charId: prof.charId,
 				label: sp.name,
+				...(sp.sleepTarget ? { sleepTarget: sp.sleepTarget } : {}),
 				hp: aHp,
 				maxHp: aHp,
 				extraDraw: allyStartDraw,
@@ -832,13 +845,20 @@ export function buildBattleEnvSummary(run, battle) {
 	};
 }
 
+/** 旧存档中的慈母境首领阵容没有两名子女各自的放权对象。 */
+function canReuseEnemySpecs(run, battle, specs) {
+	if (!specs?.length) return false;
+	if (run.currentRealmId !== "cimu" || battle.kind !== "boss") return true;
+	return specs.length === 4 && specs.filter(s => s.sleepTarget).length === 2;
+}
+
 /** 预览某场战斗敌方简报（供战前备战面板显示），并冻结阵容确保侦察与开战一致 */
 export function previewEnemySummary(run, battle) {
 	const cell = battle.r != null && battle.c != null ? run.map?.grid?.[battle.r]?.[battle.c] : null;
 	const { sig, snap, meta } = getAdaptiveCacheSig(run);
 	const canCache = battle.kind !== "rob" && battle.kind !== "recruit";
-	if (!battle._frozenSpecs || battle._adaptiveSig !== sig) {
-		if (canCache && cell?.data?.frozenSpecs?.length && cell.data.frozenAdaptiveSig === sig) {
+	if (!canReuseEnemySpecs(run, battle, battle._frozenSpecs) || battle._adaptiveSig !== sig) {
+		if (canCache && canReuseEnemySpecs(run, battle, cell?.data?.frozenSpecs) && cell.data.frozenAdaptiveSig === sig) {
 			battle._frozenSpecs = cell.data.frozenSpecs;
 			battle._adaptiveSig = sig;
 		} else {
@@ -1503,7 +1523,7 @@ export async function launchBattle(run, battle, startEvent = null) {
 	const diffCfg = DIFFICULTIES[run.difficulty] || DIFFICULTIES.easy;
 	const spirit = SPIRIT_MAP[run.spiritId] || SPIRIT_MAP.none;
 	const { sig: activeAdaptiveSig, snap: liveSpSnap, meta: liveMeta } = getAdaptiveCacheSig(run);
-	const enemySpecs = battle._frozenSpecs && (!battle._adaptiveSig || battle._adaptiveSig === activeAdaptiveSig) ? battle._frozenSpecs : buildEnemySpecs(run, battle, { spiritSnapshot: liveSpSnap, meta: liveMeta });
+	const enemySpecs = canReuseEnemySpecs(run, battle, battle._frozenSpecs) && (!battle._adaptiveSig || battle._adaptiveSig === activeAdaptiveSig) ? battle._frozenSpecs : buildEnemySpecs(run, battle, { spiritSnapshot: liveSpSnap, meta: liveMeta });
 
 	// 决定是否携带副将（严格还原：独立友方单位，固定 AI 托管）
 	const deputyInst = run.selectedDeputyUid ? run.deputies.find(d => d.uid === run.selectedDeputyUid && d.usesLeft > 0) : null;
@@ -1718,6 +1738,7 @@ export async function launchBattle(run, battle, startEvent = null) {
 		ep.ai.shown = 1;
 		ep._fhIsBoss = !!spec.isBoss;
 		ep._fhDisplayName = spec.label || "";
+		ep._fhSleepTarget = spec.sleepTarget;
 		ep._fhPressure = spec.pressure ? { ...spec.pressure } : null;
 		ep._fhAdaptiveInfo = spec.adaptiveInfo || null;
 		ep._fhVariantNote = spec.variantNote || "";

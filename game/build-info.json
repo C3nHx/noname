@@ -1,8 +1,8 @@
 {
-	"version": "1.11.7-c3nhx.21",
+	"version": "1.11.7-c3nhx.22",
 	"upstreamVersion": "1.11.7",
 	"repository": "C3nHx/noname",
 	"channel": "release",
-	"commit": "52ae40901a0d175b71f66cd7f4d2af5965da44aa",
-	"builtAt": "2026-12-13T11:12:27+08:00"
+	"commit": "6c6c93f227235a07d188acf2f2630a64f95007fb",
+	"builtAt": "2026-12-13T18:12:19+08:00"
 }

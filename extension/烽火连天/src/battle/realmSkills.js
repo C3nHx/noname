@@ -18,6 +18,26 @@ function resolvePrimaryOpponent(player, extraFilter = null) {
 	return pickSmartEnemyTarget(player, candidates) || candidates[0];
 }
 
+function getSleepTarget(player) {
+	if (player.storage.fh_sx_awake) return null;
+	return game.findPlayer(t => {
+		if (t === player || t.side !== player.side) return false;
+		// 慈母境的两名子女各有固定对象，其他途径习得【沉睡】时才按友军选取。
+		return player._fhSleepTarget ? t._fhDisplayName === player._fhSleepTarget : !t.hasSkill("fh_boss_chenshui");
+	});
+}
+
+function insertCimuPhase(player) {
+	const phase = player.insertPhase();
+	// 插入回合默认允许阵亡或离场者继续结算。只在开局前拦截，保留回合中阵亡时的收尾。
+	phase.pushHandler("onPhase", (event, { state }) => {
+		if (state === "begin" && event.step === 0 && !event.player.isIn()) {
+			event.forceDie = false;
+			event.includeOut = false;
+		}
+	});
+}
+
 export const realmSkills = {
 	// ======================== 境域环境总览（仅挂于敌将，展示当前境域词缀与场景规则） ========================
 	fh_realm_env: {
@@ -1071,28 +1091,41 @@ export const realmSkills = {
 	// 17. 慈母境
 	fh_boss_chenshui: {
 		forced: true,
+		priority: 10,
 		trigger: { player: "phaseUseBefore" },
-		filter: (_e, p) => game.hasPlayer(t => t !== p && t.side === p.side && !t.hasSkill("fh_boss_chenshui")),
+		filter: (_e, p) => !!getSleepTarget(p),
 		async content(_e, trigger, player) {
+			const mom = getSleepTarget(player);
+			if (!mom) return;
 			trigger.cancel();
-			const mom = game.findPlayer(t => t !== player && t.side === player.side && !t.hasSkill("fh_boss_chenshui"));
-			if (mom) mom.insertPhase();
+			insertCimuPhase(mom);
 		},
 	},
 	fh_boss_suxing: {
 		forced: true,
+		marktext: "醒",
+		intro: { content: "已苏醒，造成的伤害增加当前游戏轮数。" },
 		trigger: { global: "dieAfter", source: "damageBegin2" },
 		filter(event, player, name) {
-			if (name === "dieAfter") return !player.storage.fh_sx_awake && event.player !== player;
+			if (name === "dieAfter") return !_status.fhBattleEnded && !event.reserveOut && !player.storage.fh_sx_awake && event.player !== player;
 			return !!player.storage.fh_sx_awake;
 		},
 		async content(event, trigger, player) {
 			if (event.triggername === "dieAfter") {
 				player.storage.fh_sx_awake = true;
-				await player.draw(Math.min(5, Math.max(1, game.roundNumber || 1)));
-				player.insertPhase();
+				player.removeSkill("fh_boss_chenshui");
+				player.markSkill("fh_boss_suxing");
+				// 停止继续出牌并越过剩余阶段，保留 phaseEnd / phaseAfter 的清理与【连破】。
+				const phase = trigger.getParent("phase", true);
+				if (phase) {
+					const phaseUse = trigger.getParent("phaseUse", true);
+					if (phaseUse) phaseUse.skipped = true;
+					phase.phaseList ??= [];
+					phase.num = phase.phaseList.length;
+				}
+				insertCimuPhase(player);
 			} else {
-				trigger.num += Math.min(5, Math.max(1, game.roundNumber || 1));
+				trigger.num += game.roundNumber;
 			}
 		},
 	},
@@ -1932,9 +1965,9 @@ export const realmTranslate = {
 	fh_boss_zhanfan: "战反",
 	fh_boss_zhanfan_info: "锁定技。受伤后，若伤害来源未装备防具，令其失去等量体力（上限 3）。",
 	fh_boss_chenshui: "沉睡",
-	fh_boss_chenshui_info: "锁定技。若存在未沉睡的友军，跳过你的出牌阶段并令该友军执行一个额外回合。",
+	fh_boss_chenshui_info: "锁定技。苏醒前，若指定友军在场，你跳过出牌阶段，令其执行一个额外回合。刘禅放权给另一名母亲，另一名子女放权给甘夫人。",
 	fh_boss_suxing: "苏醒",
-	fh_boss_suxing_info: "锁定技。其他角色首次阵亡后你苏醒：摸当前轮数张牌（上限 5）、执行额外回合，且此后伤害永久增加轮数值（上限 +5）。",
+	fh_boss_suxing_info: "锁定技。其他角色首次阵亡后（包括副将），你失去【沉睡】，中止当前回合并执行一个额外回合。此后你造成的伤害增加当前游戏轮数。",
 	fh_boss_cimu: "慈母",
 	fh_boss_cimu_info: "锁定技。准备阶段，将点数最大手牌交给一名友军，并令其额外摸牌（上限 3）。",
 	fh_boss_shenkai: "神铠",
